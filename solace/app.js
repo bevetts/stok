@@ -28,6 +28,7 @@
     name: "Chayla",
     deviceName: "Solace",
     voiceURI: "",
+    naturalVoice: "device",
     voiceEnabled: true,
     autoStart: false,
     startTime: "07:00",
@@ -134,6 +135,20 @@
   const addFeedBtn = el("addFeedBtn");
   const feedHint = el("feedHint");
   const settingVoice = el("settingVoice");
+  const settingNaturalVoice = el("settingNaturalVoice");
+  const settingVoiceToken = el("settingVoiceToken");
+  const voiceStatus = el("voiceStatus");
+  const naturalAudio = new window.SolaceVoice(`${SUPABASE_URL}/functions/v1/solace-speech`, SUPABASE_ANON_KEY);
+  let voiceRun = 0;
+  let naturalFailed = false;
+  function voiceToken() {
+    try { return localStorage.getItem("solace.voiceToken") || ""; } catch { return ""; }
+  }
+  function stopVoice() {
+    voiceRun++;
+    naturalAudio.cancel();
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+  }
   const voicePreviewBtn = el("voicePreviewBtn");
   const settingStartTime = el("settingStartTime");
   const toggleVoice = el("toggleVoice");
@@ -1604,11 +1619,21 @@
     window.speechSynthesis.onvoiceschanged = loadVoices;
   }
 
-  function previewVoice() {
-    if (!window.speechSynthesis) return;
-    window.speechSynthesis.cancel();
+  async function previewVoice() {
+    stopVoice();
+    naturalAudio.unlock();
+    const run = voiceRun;
+    const text = "Good morning. Ready when you are. Let's take today one step at a time.";
+    voiceStatus.textContent = "Playing preview…";
+    if (settingNaturalVoice.value !== "device") {
+      const ok = await naturalAudio.play(text, settingNaturalVoice.value, settingVoiceToken.value.trim());
+      if (run !== voiceRun) return;
+      if (ok) { voiceStatus.textContent = "Natural voice preview complete."; return; }
+      voiceStatus.textContent = "Natural voice unavailable. Check your access code or try again. Playing device voice.";
+    } else voiceStatus.textContent = "Playing device voice.";
+    if (!window.speechSynthesis) { voiceStatus.textContent = "Device speech is unavailable in this browser."; return; }
     const chosen = voices.find((v) => v.voiceURI === settingVoice.value);
-    const utter = new SpeechSynthesisUtterance("Good morning. This is a preview of this voice.");
+    const utter = new SpeechSynthesisUtterance(text);
     if (chosen) utter.voice = chosen;
     utter.rate = 0.98;
     window.speechSynthesis.speak(utter);
@@ -1621,7 +1646,7 @@
     });
   }
 
-  function speak(text) {
+  function speakDevice(text) {
     return new Promise((resolve) => {
       if (!settings.voiceEnabled || !window.speechSynthesis) {
         resolve();
@@ -1657,14 +1682,24 @@
     return parts && parts.length ? parts.map((s) => s.trim()).filter(Boolean) : [text];
   }
 
-  async function speakStage(text) {
-    // Speaking one sentence per utterance (rather than one long utterance
-    // per stage) sidesteps a known issue where some speech engines
-    // silently stop partway through very long single utterances.
-    for (const sentence of splitSentences(text)) {
-      if (!briefingActive) return;
-      await speak(sentence);
+  async function speak(text) {
+    if (!settings.voiceEnabled) return;
+    const run = voiceRun;
+    if (settings.naturalVoice !== "device" && !naturalFailed) {
+      const ok = await naturalAudio.play(text, settings.naturalVoice, voiceToken());
+      if (run !== voiceRun) return;
+      if (ok) return;
+      naturalFailed = true; // only one failed request per briefing
+      voiceStatus.textContent = "Natural voice unavailable — using device voice for this briefing.";
     }
+    for (const sentence of splitSentences(text)) {
+      if (run !== voiceRun) return;
+      await speakDevice(sentence);
+    }
+  }
+
+  async function speakStage(text) {
+    if (briefingActive) await speak(text);
   }
 
   function pause(ms) {
@@ -1702,6 +1737,11 @@
   }
 
   async function runMorningBriefing() {
+    if (briefingActive) return;
+    stopVoice();
+    naturalAudio.unlock();
+    naturalFailed = false;
+    const run = voiceRun;
     briefingActive = true;
     briefingOverlay.hidden = false;
     briefingChoices.hidden = true;
@@ -1718,13 +1758,13 @@
     // already on hand if the fetch takes too long.
     await withTimeout(loadFromSupabase(), 5000);
     updateDataSourceHint();
-    if (!briefingActive) return;
+    if (!briefingActive || run !== voiceRun) return;
 
     const stages = getMorningBriefing(settings.name);
 
     for (let i = 0; i < stages.length; i++) {
       const stage = stages[i];
-      if (!briefingActive) return;
+      if (!briefingActive || run !== voiceRun) return;
 
       if (briefingProgressLabel) {
         briefingProgressLabel.textContent = BRIEFING_STAGE_LABELS[stage.stage] || "Morning briefing";
@@ -1734,15 +1774,16 @@
       briefingText.classList.remove("stage-visible");
       briefingText.classList.add("stage-enter");
       await pause(200);
+      if (!briefingActive || run !== voiceRun) return;
       briefingText.textContent = stage.text;
       briefingText.classList.remove("stage-enter");
       briefingText.classList.add("stage-visible");
       await speakStage(stage.text);
-      if (!briefingActive) return;
+      if (!briefingActive || run !== voiceRun) return;
       await pause(500);
     }
 
-    if (!briefingActive) return;
+    if (!briefingActive || run !== voiceRun) return;
     setBriefingProgress(stages.length, stages.length);
     if (briefingProgressLabel) briefingProgressLabel.textContent = "All set";
     briefingChoices.hidden = false;
@@ -1750,7 +1791,7 @@
 
   function closeBriefing() {
     briefingActive = false;
-    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    stopVoice();
     briefingOverlay.hidden = true;
     briefingChoices.hidden = true;
     resetBriefingProgress();
@@ -1758,6 +1799,7 @@
   }
 
   async function finishBriefingWithClose(afterClose) {
+    const run = voiceRun;
     if (!settings.morningClose) {
       closeBriefing();
       if (afterClose) await afterClose();
@@ -1769,12 +1811,14 @@
     briefingText.classList.remove("stage-visible");
     briefingText.classList.add("stage-enter");
     await pause(150);
+    if (run !== voiceRun) return;
     briefingText.textContent = closeText;
     briefingText.classList.remove("stage-enter");
     briefingText.classList.add("stage-visible");
     if (briefingProgressLabel) briefingProgressLabel.textContent = "All set";
     await speak(closeText);
     await pause(1200);
+    if (run !== voiceRun) return;
     closeBriefing();
     if (afterClose) await afterClose();
   }
@@ -1872,6 +1916,9 @@
     if (toggleSlideshow) toggleSlideshow.setAttribute("aria-checked", String(settings.idleSlideshow));
     if (toggleMorningClose) toggleMorningClose.setAttribute("aria-checked", String(settings.morningClose));
     settingVoice.value = settings.voiceURI || "";
+    settingNaturalVoice.value = settings.naturalVoice;
+    settingVoiceToken.value = voiceToken();
+    voiceStatus.textContent = "";
     updateWallpaperHint();
     updateSlideshowHint();
     renderRoutineSettingsList();
@@ -1883,6 +1930,7 @@
   }
 
   function closeSettings() {
+    stopVoice();
     settingsOverlay.hidden = true;
     registerInteraction();
   }
@@ -2008,6 +2056,14 @@
   }
 
   settingsSaveBtn.addEventListener("click", async () => {
+    try {
+      const token = settingVoiceToken.value.trim();
+      if (token) localStorage.setItem("solace.voiceToken", token);
+      else localStorage.removeItem("solace.voiceToken");
+    } catch {
+      voiceStatus.textContent = "Couldn't save the voice access code on this device. Allow browser storage and retry.";
+      return;
+    }
     const previousZip = settings.weatherZip;
     const newZip = settingWeatherZip ? settingWeatherZip.value.trim() : previousZip;
 
@@ -2018,6 +2074,7 @@
       spotifyUrl: settingSpotifyUrl.value.trim(),
       weatherZip: /^\d{5}$/.test(newZip) ? newZip : previousZip,
       voiceURI: settingVoice.value,
+      naturalVoice: settingNaturalVoice.value,
       voiceEnabled: toggleVoice.getAttribute("aria-checked") === "true",
       autoStart: toggleAutoStart.getAttribute("aria-checked") === "true",
       startTime: settingStartTime.value || defaultSettings.startTime,

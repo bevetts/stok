@@ -481,12 +481,23 @@
         <section class="settings-section">
           <h3 class="settings-section-title">Briefing</h3>
           <div class="field">
-            <span class="field-label">Voice</span>
+            <span class="field-label">Voice style</span>
+            <select id="settingNaturalVoice">
+              <option value="device">Device voice</option>
+              <option value="marin">Marin — natural AI voice</option>
+              <option value="cedar">Cedar — natural AI voice</option>
+            </select>
+            <label class="field">
+              <span class="field-label">Voice access code</span>
+              <input type="password" id="settingVoiceToken" autocomplete="off" spellcheck="false" placeholder="Enter once on this device" />
+            </label>
+            <div class="field-hint">Natural voices are AI-generated. Briefing text is sent to OpenAI to create audio. Your access code stays on this device.</div>
+            <span class="field-label">Device voice / fallback</span>
             <div class="wallpaper-row">
               <select id="settingVoice"></select>
               <button class="pill-btn" id="voicePreviewBtn" type="button">Preview</button>
             </div>
-            <div class="field-hint">Voices marked "Network" are usually far more natural than the "Device" ones — try a few.</div>
+            <div class="field-hint" id="voiceStatus" role="status" aria-live="polite"></div>
           </div>
 
           <div class="field field-row">
@@ -515,6 +526,7 @@
 
   <script src="vendor/supabase.js"></script>
   <script src="data.js"></script>
+  <script src="voice.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
