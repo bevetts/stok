@@ -6,7 +6,7 @@ const read = file => fs.readFileSync(require("node:path").join(__dirname, "..", 
 
 test("all local launch assets have the same release identifier", () => {
   const html = read("index.html");
-  const versions = ["app.js","styles.css","data.js","vendor/supabase.js"].map(file =>
+  const versions = ["app.js","styles.css","data.js","vendor/supabase.js","heart.js"].map(file =>
     html.match(new RegExp('(?:src|href)="' + file + '[?]v=([^"]+)"'))[1]);
   assert.equal(new Set(versions).size, 1);
   assert.ok(read("app.js").includes('set("refresh", "' + versions[0] + '")'));

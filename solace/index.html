@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-<link rel="stylesheet" href="styles.css?v=morning21b" />
+<link rel="stylesheet" href="styles.css?v=morning21c" />
 </head>
 <body>
   <div id="launchRecovery" role="alert" hidden style="position:fixed;inset:auto 12px max(20px,env(safe-area-inset-bottom)) 12px;z-index:10000;background:#27232a;color:white;padding:18px;border-radius:18px;text-align:center">
@@ -312,6 +312,8 @@
       </div>
       <div class="briefing-orb" id="briefingOrb"><div class="orb-ring big"></div><div class="orb-ring big delay"></div></div>
       <div class="briefing-text" id="briefingText" aria-live="polite"></div>
+      <span class="field-hint" id="speechStatus" role="status"></span>
+      <button type="button" class="pill-btn" id="retrySpeech" hidden>Play voice</button>
       <button type="button" class="ghost-btn" id="briefingNext" hidden>Next</button>
       <div class="briefing-media-choices" id="briefingChoices" hidden>
         <button class="choice-btn" data-action="music">Play Music</button>
@@ -388,7 +390,7 @@
               <select aria-label="Voice" id="settingVoice"></select>
               <button class="pill-btn" id="voicePreviewBtn" type="button">Preview</button>
             </div>
-            <div class="field-hint" role="status" id="voiceHint">Network voices need an internet connection.</div>
+            <div class="field-hint" role="status" id="voiceHint">Kokoro AI · ~100 MB on first use</div>
           </div>
 
           <div class="field field-row">
@@ -525,8 +527,9 @@
     </div>
   </div>
 
-  <script src="vendor/supabase.js?v=morning21b"></script>
-  <script src="data.js?v=morning21b"></script>
-  <script src="app.js?v=morning21b"></script>
+  <script src="vendor/supabase.js?v=morning21c"></script>
+  <script src="data.js?v=morning21c"></script>
+  <script src="heart.js?v=morning21c"></script>
+  <script src="app.js?v=morning21c"></script>
 </body>
 </html>

@@ -11,11 +11,11 @@
 
   // Old standalone windows can combine a cached document with today's scripts.
   // Reload once before binding any controls. Never clear the user's device data.
-  if (!document.getElementById("briefingNext") || !document.getElementById("voiceHint") ||
+  if (!document.getElementById("briefingNext") || !document.getElementById("speechStatus") ||
       typeof remainingToday !== "function" || typeof calendarWarning !== "function") {
     const url = new URL(location.href);
-    if (url.searchParams.get("refresh") !== "morning21b") {
-      url.searchParams.set("refresh", "morning21b");
+    if (url.searchParams.get("refresh") !== "morning21c") {
+      url.searchParams.set("refresh", "morning21c");
       location.replace(url.href);
     } else {
       const retry = document.createElement("a");
@@ -42,10 +42,11 @@
   const SLIDESHOW_INTERVAL_MS = 8000;
   const PHOTOS_BUCKET = "solace-photos";
 
+  const HEART = "kokoro:af_heart";
   const defaultSettings = {
     name: "Chayla",
     deviceName: "Solace",
-    voiceURI: "",
+    voiceURI: HEART,
     voiceEnabled: true,
     autoStart: false,
     startTime: "07:00",
@@ -58,6 +59,8 @@
   };
 
   let settings = loadSettings();
+  // Older releases stored an empty string for the automatic voice.
+  if (!settings.voiceURI) settings.voiceURI = HEART;
 
   // ---------- element refs ----------
 
@@ -1714,14 +1717,41 @@
   // ---------- morning briefing ----------
 
   let voices = [];
+  const speechStatus = el("speechStatus");
+  const retrySpeech = el("retrySpeech");
+  const voiceHint = el("voiceHint");
+  const heart = typeof createHeartVoice === "function" ? createHeartVoice(() => {
+    ensureAudioContext();
+    return audioCtx;
+  }) : null;
+  let previewing = false, previewRun = 0;
+  function stopSpeech() {
+    heart?.stop();
+    window.speechSynthesis?.cancel();
+    speechStatus.textContent = "";
+    retrySpeech.hidden = true;
+    retrySpeech.onclick = null;
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && previewing) stopPreview();
+  });
+  function stopPreview() {
+    ++previewRun;
+    if (previewing) stopSpeech();
+    previewing = false;
+    voicePreviewBtn.textContent = "Preview";
+    voiceHint.textContent = settingVoice.value === HEART ? "Kokoro AI · ~100 MB on first use" : "Device voice";
+  }
+  settingVoice.addEventListener("change", stopPreview);
 
   function loadVoices() {
     const selected = !settingsOverlay.hidden && settingVoice.selectedIndex >= 0 ? settingVoice.value : settings.voiceURI;
-    voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+    try { voices = window.speechSynthesis?.getVoices() || []; } catch { voices = []; }
     settingVoice.innerHTML = "";
     const autoOpt = document.createElement("option");
-    autoOpt.value = "";
-    autoOpt.textContent = "Default voice";
+    settingVoice.appendChild(new Option("Heart · AI", HEART));
+    autoOpt.value = "device:default";
+    autoOpt.textContent = "Device default";
     settingVoice.appendChild(autoOpt);
 
     // Network voices (server-rendered, e.g. Chrome's "Google" voices) sound
@@ -1742,16 +1772,31 @@
       opt.textContent = `${v.name} (${v.lang}) · ${v.localService ? "Device" : "Network"}`;
       settingVoice.appendChild(opt);
     });
-    settingVoice.value = selected || "";
+    settingVoice.value = selected || HEART;
   }
 
-  if (window.speechSynthesis) {
-    loadVoices();
-    window.speechSynthesis.onvoiceschanged = loadVoices;
-  }
+  loadVoices();
+  window.speechSynthesis?.addEventListener?.("voiceschanged", loadVoices);
 
-  function previewVoice() {
-    const hint = el("voiceHint");
+  async function previewVoice() {
+    if (previewing) return stopPreview();
+    const hint = voiceHint;
+    if (settingVoice.value === HEART) {
+      if (!heart) {
+        hint.textContent = "Voice module unavailable. Reload Solace.";
+        return;
+      }
+      stopSpeech();
+      const run = ++previewRun;
+      previewing = true;
+      voicePreviewBtn.textContent = "Stop";
+      const ok = await heart.preview(message => { if (run === previewRun) hint.textContent = message; });
+      if (run !== previewRun) return;
+      previewing = false;
+      voicePreviewBtn.textContent = "Preview";
+      if (ok) hint.textContent = "Heart is ready.";
+      return;
+    }
     if (!window.speechSynthesis) {
       hint.textContent = "Voice unavailable. The briefing still works on screen.";
       return;
@@ -1776,7 +1821,17 @@
     });
   }
 
-  function speak(text) {
+  function speak(text, ahead) {
+    if (!settings.voiceEnabled) return Promise.resolve(false);
+    if (settings.voiceURI === HEART) {
+      if (!heart) {
+        speechStatus.textContent = "Voice module unavailable. Reload Solace.";
+        return Promise.resolve(false);
+      }
+      return heart.say(text, message => {
+        speechStatus.textContent = message === "Playing" ? "" : message;
+      }, ahead);
+    }
     return new Promise((resolve) => {
       if (!settings.voiceEnabled || !window.speechSynthesis) {
         resolve();
@@ -1815,21 +1870,40 @@
     return parts && parts.length ? parts.map((s) => s.trim()).filter(Boolean) : [text];
   }
 
-  async function speakStage(text, run, signal) {
-    if (!settings.voiceEnabled || !window.speechSynthesis) {
+  async function speakStage(text, run, signal, nextStage) {
+    if (!settings.voiceEnabled || (settings.voiceURI !== HEART && !window.speechSynthesis)) {
       await pause(Math.min(16000, Math.max(2000, text.split(/\s+/).length * 320)));
       return;
     }
     // Speaking one sentence per utterance (rather than one long utterance
     // per stage) sidesteps a known issue where some speech engines
     // silently stop partway through very long single utterances.
-    for (const sentence of splitSentences(text)) {
+    const sentences = splitSentences(text);
+    for (const [index, sentence] of sentences.entries()) {
+      const ahead = sentences[index + 1] || (nextStage && splitSentences(nextStage)[0]);
       if (signal.aborted || !briefingActive || briefingRun !== run) return;
-      const played = await speak(sentence);
+      const played = await speak(sentence, ahead);
       if (signal.aborted || briefingRun !== run) return;
       if (!played) {
-        // A blocked or unavailable voice should still leave time to read.
-        window.speechSynthesis.cancel();
+        // A scheduled start may lack a user gesture. Retry the same stage, never
+        // switch to browser speech or replay after a skip.
+        if (settings.voiceURI === HEART) {
+          if (retrySpeech.hidden && heart) {
+            retrySpeech.hidden = false;
+            const retry = await new Promise(resolve => {
+              const abort = () => resolve(null);
+              signal.addEventListener("abort", abort, { once: true });
+              retrySpeech.onclick = () => {
+                signal.removeEventListener("abort", abort);
+                retrySpeech.hidden = true;
+                retrySpeech.onclick = null;
+                resolve(speak(sentence, ahead));
+              };
+            });
+            if (signal.aborted || briefingRun !== run) return;
+            if (retry) continue;
+          }
+        } else window.speechSynthesis?.cancel();
         await pause(Math.min(16000, Math.max(2000, text.split(/\s+/).length * 320)));
         return;
       }
@@ -1878,6 +1952,9 @@
     if (briefingActive) return;
     const run = ++briefingRun;
     briefingActive = true;
+    if (settings.voiceEnabled && settings.voiceURI === HEART) {
+      try { ensureAudioContext(); } catch { /* A tap can retry if audio is unavailable. */ }
+    }
     briefingOverlay.hidden = false;
     briefingChoices.hidden = true;
     briefingText.textContent = "One moment…";
@@ -1919,14 +1996,15 @@
       const skipped = new Promise(resolve => {
         skipStage = () => {
           stageController.abort();
-          window.speechSynthesis?.cancel();
+          stopSpeech();
           resolve();
         };
       });
       briefingNext.hidden = false;
-      await Promise.race([speakStage(stage.text, run, stageController.signal).then(() => pause(500)), skipped]);
+      await Promise.race([speakStage(stage.text, run, stageController.signal, stages[i + 1]?.text).then(() => pause(500)), skipped]);
       if (!briefingActive || briefingRun !== run) return;
       briefingNext.hidden = true;
+      speechStatus.textContent = "";
       skipStage = null;
     }
 
@@ -1942,7 +2020,7 @@
     skipStage = null;
     briefingNext.hidden = true;
     briefingActive = false;
-    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    stopSpeech();
     briefingOverlay.hidden = true;
     briefingChoices.hidden = true;
     resetBriefingProgress();
@@ -2064,7 +2142,9 @@
     toggleAutoStart.setAttribute("aria-checked", String(settings.autoStart));
     if (toggleSlideshow) toggleSlideshow.setAttribute("aria-checked", String(settings.idleSlideshow));
     if (toggleMorningClose) toggleMorningClose.setAttribute("aria-checked", String(settings.morningClose));
-    settingVoice.value = settings.voiceURI || "";
+    settingVoice.value = settings.voiceURI || HEART;
+    if (settingVoice.selectedIndex < 0) settingVoice.value = HEART;
+    stopPreview();
     updateWallpaperHint();
     updateSlideshowHint();
     renderRoutineSettingsList();
@@ -2078,6 +2158,8 @@
   }
 
   function closeSettings() {
+    stopPreview();
+    stopSpeech();
     settingsOverlay.hidden = true;
     settingsBtn.focus({ preventScroll: true });
     registerInteraction();
@@ -2217,6 +2299,7 @@
       settingSpotifyUrl.setCustomValidity("");
       return;
     }
+    stopPreview();
     const previousZip = settings.weatherZip;
     const newZip = settingWeatherZip ? settingWeatherZip.value.trim() : previousZip;
 
@@ -2285,7 +2368,7 @@
       if (!Ctx) return;
       audioCtx = new Ctx();
     }
-    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    if (audioCtx.state === "suspended" || audioCtx.state === "interrupted") audioCtx.resume().catch(() => {});
   }
 
   function playChime() {
