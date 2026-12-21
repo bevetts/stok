@@ -9,6 +9,24 @@
 (() => {
   "use strict";
 
+  // Old standalone windows can combine a cached document with today's scripts.
+  // Reload once before binding any controls. Never clear the user's device data.
+  if (!document.getElementById("briefingNext") || !document.getElementById("voiceHint") ||
+      typeof remainingToday !== "function" || typeof calendarWarning !== "function") {
+    const url = new URL(location.href);
+    if (url.searchParams.get("refresh") !== "morning21b") {
+      url.searchParams.set("refresh", "morning21b");
+      location.replace(url.href);
+    } else {
+      const retry = document.createElement("a");
+      retry.href = "./index.html?retry=" + Date.now();
+      retry.textContent = "Tap to reload Solace";
+      retry.style.cssText = "position:fixed;inset:0;z-index:10000;display:grid;place-items:center;background:#18161b;color:white";
+      document.body.append(retry);
+    }
+    return;
+  }
+
   const SUPABASE_URL = "https://pftwellkloafqbpnhpyt.supabase.co";
   const SUPABASE_ANON_KEY =
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBmdHdlbGxrbG9hZnFicG5ocHl0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDAyMTMwOTAsImV4cCI6MjA1NTc4OTA5MH0.Gu5F-2uRQ6Bi43M858-wVp4xiS6YKRasCnWO-nr5nQc";
@@ -2593,6 +2611,7 @@
     setInterval(renderClock, 1000 * 10);
     setInterval(checkAutoStart, 20000);
     showView("morning");
+    window.dispatchEvent(new Event("solace-ready"));
 
     async function refresh() {
       await loadFromSupabase();

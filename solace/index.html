@@ -14,10 +14,25 @@
 <meta name="apple-mobile-web-app-title" content="Solace" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="styles.css" />
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+<link rel="stylesheet" href="styles.css?v=morning21b" />
 </head>
 <body>
+  <div id="launchRecovery" role="alert" hidden style="position:fixed;inset:auto 12px max(20px,env(safe-area-inset-bottom)) 12px;z-index:10000;background:#27232a;color:white;padding:18px;border-radius:18px;text-align:center">
+    Solace couldn’t start. <a href="./index.html" style="display:inline-block;padding:12px;color:#ffcf95">Try again</a>
+  </div>
+  <script>
+    const recovery = document.getElementById("launchRecovery");
+    recovery.querySelector("a").onclick = event => {
+      event.preventDefault();
+      location.replace("./index.html?retry=" + Date.now());
+    };
+    const launchDeadline = setTimeout(() => { recovery.hidden = false; }, 10000);
+    window.addEventListener("solace-ready", () => {
+      clearTimeout(launchDeadline);
+      recovery.hidden = true;
+    }, { once: true });
+  </script>
 
   <div id="wallpaper" class="wallpaper"></div>
   <div class="grain"></div>
@@ -510,8 +525,8 @@
     </div>
   </div>
 
-  <script src="vendor/supabase.js"></script>
-  <script src="data.js"></script>
-  <script src="app.js"></script>
+  <script src="vendor/supabase.js?v=morning21b"></script>
+  <script src="data.js?v=morning21b"></script>
+  <script src="app.js?v=morning21b"></script>
 </body>
 </html>
