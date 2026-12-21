@@ -311,7 +311,7 @@
   // ---------- morning routine ----------
 
   function todayKey() {
-    return new Date().toISOString().slice(0, 10);
+    return ymd(new Date());
   }
 
   function loadRoutineState() {
@@ -376,9 +376,12 @@
       const li = document.createElement("li");
       li.className = `routine-item${item.done ? " done" : ""}`;
       li.dataset.routineId = item.id;
+      li.setAttribute("role", "checkbox");
+      li.setAttribute("aria-checked", String(item.done));
+      li.tabIndex = 0;
       li.innerHTML = `
         <span class="routine-check" aria-hidden="true">${item.done ? "✓" : ""}</span>
-        <span>${item.label}</span>`;
+        <span>${escapeHtml(item.label)}</span>`;
       routineList.appendChild(li);
     });
   }
@@ -397,23 +400,31 @@
     items.forEach((item) => {
       const li = document.createElement("li");
       li.innerHTML = `
-        <span class="feed-info"><span class="feed-label">${item.label}</span></span>
-        <button class="feed-remove-btn" data-routine-remove="${item.id}" aria-label="Remove ${item.label}">
+        <span class="feed-info"><span class="feed-label">${escapeHtml(item.label)}</span></span>
+        <button class="feed-remove-btn" data-routine-remove="${escapeHtml(item.id)}" aria-label="Remove ${escapeHtml(item.label)}">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </button>`;
       routineSettingsList.appendChild(li);
     });
   }
 
+  function activateOnKey(event) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    if (!event.repeat) event.target.click();
+  }
+  routineList.addEventListener("keydown", activateOnKey);
   routineList.addEventListener("click", (e) => {
     const row = e.target.closest("[data-routine-id]");
     if (!row) return;
     registerInteraction();
     const item = routineState.items.find((i) => i.id === row.dataset.routineId);
     if (!item) return;
+    resetRoutineIfNeeded();
     item.done = !item.done;
     saveRoutineState(routineState);
     renderRoutineList();
+    routineList.children[routineState.items.indexOf(item)]?.focus({ preventScroll: true });
   });
 
   addRoutineBtn.addEventListener("click", () => {
@@ -485,7 +496,7 @@
   }
 
   function stopSlideshow() {
-    if (slideshowIntervalId) {
+    if (slideshowIntervalId !== null) {
       clearInterval(slideshowIntervalId);
       slideshowIntervalId = null;
     }
@@ -504,9 +515,9 @@
     if (!settings.idleSlideshow || slideshowImages.length < 1) return;
     stopSlideshow();
     try {
-      savedWallpaperBeforeSlideshow = localStorage.getItem(WALLPAPER_KEY);
+      savedWallpaperBeforeSlideshow = localStorage.getItem(WALLPAPER_KEY) || "";
     } catch {
-      savedWallpaperBeforeSlideshow = null;
+      savedWallpaperBeforeSlideshow = "";
     }
     slideshowIndex = 0;
     applyWallpaper(slideshowImages[slideshowIndex]);
@@ -520,24 +531,51 @@
 
   let supabaseStatus = "unknown"; // "connected" | "partial" | "unavailable"
 
+  let syncRevision = 0;
+  let localSettingsPending = Boolean(settings.pendingSync);
+  async function readDashboard(query, timeout = 4300) {
+    try {
+      return await withTimeout(query, timeout) || { error: new Error("Sync timed out") };
+    } catch (error) {
+      return { error };
+    }
+  }
+
   async function loadFromSupabase() {
+    const revision = ++syncRevision;
     let anySucceeded = false;
     let anyFailed = false;
 
-    const { data: settingsRow, error: settingsErr } = await db
-      .from("solace_settings")
-      .select("name, device_name, voice_enabled, auto_start, start_time, spotify_url, weather_zip, weather_location_label, wallpaper_url")
-      .eq("id", 1)
-      .maybeSingle();
+    const [
+      { data: settingsRow, error: settingsErr },
+      { data: weatherRow, error: weatherErr },
+      { data: eventRows, error: eventsErr },
+      { data: feeds, error: feedError },
+    ] = await Promise.all([
+      readDashboard(db
+        .from("solace_settings")
+        .select("name, device_name, voice_enabled, auto_start, start_time, spotify_url, weather_zip, weather_location_label, wallpaper_url")
+        .eq("id", 1)
+        .maybeSingle()),
+      readDashboard(db
+        .from("solace_weather")
+        .select("current_temp, condition, high, low, rain_chance, sunrise, sunset, aqi, aqi_category, forecast_periods")
+        .eq("id", 1)
+        .maybeSingle()),
+      readDashboard(db.rpc("get_upcoming_events")),
+      readDashboard(db.from("solace_calendar_feeds").select("last_sync_error,last_synced_at").eq("enabled", true)),
+    ]);
+    if (revision !== syncRevision) return;
     if (settingsErr) {
       anyFailed = true;
       console.warn("Solace: couldn't load settings from Supabase.", settingsErr);
     } else {
       anySucceeded = true;
-      if (settingsRow) {
+      if (settingsRow && !localSettingsPending) {
+        const previousWallpaper = settings.wallpaperUrl;
         settings = {
           ...settings,
-          name: settingsRow.name,
+          name: settingsRow.name || defaultSettings.name,
           deviceName: settingsRow.device_name,
           voiceEnabled: settingsRow.voice_enabled,
           autoStart: settingsRow.auto_start,
@@ -550,19 +588,16 @@
         saveSettings();
         // Cross-device sync: another device's wallpaper wins over whatever
         // is cached locally, so a photo uploaded anywhere shows up everywhere.
-        if (settingsRow.wallpaper_url && localStorage.getItem(WALLPAPER_KEY) !== settingsRow.wallpaper_url) {
-          applyWallpaper(settingsRow.wallpaper_url);
+        if (settingsRow.wallpaper_url && (settingsRow.wallpaper_url !== previousWallpaper || !hasSavedWallpaper())) {
+          if (slideshowIntervalId) savedWallpaperBeforeSlideshow = settingsRow.wallpaper_url;
+          else applyWallpaper(settingsRow.wallpaper_url);
           persistWallpaper(settingsRow.wallpaper_url);
         }
       }
     }
 
-    const { data: weatherRow, error: weatherErr } = await db
-      .from("solace_weather")
-      .select("current_temp, condition, high, low, rain_chance, sunrise, sunset, aqi, aqi_category, forecast_periods")
-      .eq("id", 1)
-      .maybeSingle();
-    if (weatherErr) {
+    if (weatherErr || !Number.isFinite(weatherRow?.current_temp)) {
+      solaceData.weather = { locationLabel: solaceData.weather.locationLabel };
       anyFailed = true;
       console.warn("Solace: couldn't load weather from Supabase.", weatherErr);
     } else {
@@ -584,8 +619,12 @@
       }
     }
 
-    const { data: eventRows, error: eventsErr } = await db.rpc("get_upcoming_events");
-    if (eventsErr) {
+    // An empty RPC result does not prove that an upstream feed synced.
+    solaceData.calendarWarning = calendarWarning(feeds, feedError);
+    if (solaceData.calendarWarning) anyFailed = true;
+    solaceData.calendarReady = !eventsErr && Array.isArray(eventRows);
+    if (!solaceData.calendarReady) {
+      solaceData.calendar = [];
       anyFailed = true;
       console.warn("Solace: couldn't load upcoming events from Supabase.", eventsErr);
     } else {
@@ -595,7 +634,7 @@
       solaceData.calendar = (eventRows || []).map((e) => ({
         date: e.event_date,
         time: e.display_time,
-        title: e.title.trim(),
+        title: (e.title || "").trim() || "Untitled event",
         location: (e.location || "").trim(),
         leaveBy: e.leave_by || undefined,
       }));
@@ -607,7 +646,7 @@
   }
 
   async function persistSettingsToSupabase() {
-    const { error } = await db
+    const { error, data } = await readDashboard(db
       .from("solace_settings")
       .update({
         name: settings.name,
@@ -619,8 +658,8 @@
         weather_zip: settings.weatherZip || null,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", 1);
-    if (error) console.warn("Solace: couldn't save settings to Supabase — kept locally only.", error);
+      .eq("id", 1).select("id").maybeSingle(), 8000);
+    return !error && data?.id === 1;
   }
 
   async function triggerWeatherSync() {
@@ -640,10 +679,10 @@
   // ---------- calendar feeds (onboarding: add/remove without a migration) ----------
 
   async function loadCalendarFeeds() {
-    const result = await withTimeout(
+    const result = await readDashboard(
       db
         .from("solace_calendar_feeds")
-        .select("id, label, ics_url, enabled, color, last_synced_at, last_sync_error")
+        .select("id, label, enabled, color, last_synced_at, last_sync_error")
         .order("created_at", { ascending: true }),
       8000
     );
@@ -652,13 +691,14 @@
       return;
     }
     if (result.error) {
+      feedHint.textContent = "Couldn't check calendar connections.";
       console.warn("Solace: couldn't load calendar feeds.", result.error);
       return;
     }
     const feeds = result.data || [];
     feedMeta = {};
     feeds.forEach((f) => {
-      feedMeta[f.id] = { label: f.label, color: f.color || "#e8b87a" };
+      feedMeta[f.id] = { label: f.label, color: /^#[a-f0-9]{6}$/i.test(f.color) ? f.color : "#e8b87a" };
     });
     renderFeedList(feeds);
   }
@@ -689,7 +729,7 @@
           <span class="feed-status${status.isError ? " feed-status-error" : ""}">${escapeHtml(status.text)}</span>
         </span>
         <span class="feed-actions">
-          <input type="color" class="feed-color-input" data-feed-color-id="${feed.id}" value="${feed.color || "#e8b87a"}" aria-label="${escapeHtml(feed.label)} color" />
+          <input type="color" class="feed-color-input" data-feed-color-id="${feed.id}" value="${feedColorFor(feed.id)}" aria-label="${escapeHtml(feed.label)} color" />
           <button class="toggle toggle-sm" data-feed-toggle-id="${feed.id}" role="switch" aria-checked="${feed.enabled}" aria-label="${escapeHtml(feed.label)} enabled"><span class="toggle-knob"></span></button>
           <button class="feed-remove-btn" data-feed-id="${feed.id}" aria-label="Remove ${escapeHtml(feed.label)}">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg>
@@ -765,12 +805,11 @@
       feedHint.textContent = "That doesn't look like a calendar link — should start with webcal:// or https://";
       return;
     }
+    addFeedBtn.disabled = true;
     addFeedBtn.textContent = "Adding…";
-    const result = await withTimeout(
-      db.from("solace_calendar_feeds").insert({ label, ics_url: url, enabled: true }),
-      8000
-    );
-    addFeedBtn.textContent = "Add";
+    const result = await readDashboard(db.from("solace_calendar_feeds").insert({ label, ics_url: url, enabled: true }), 8000);
+    addFeedBtn.disabled = false;
+    addFeedBtn.textContent = "Add calendar";
     if (!result || result.error) {
       feedHint.textContent = "Couldn't add that calendar — try again.";
       return;
@@ -783,7 +822,7 @@
     await loadCalendarFeeds();
     await loadFromSupabase();
     renderStaticContent({ animateWidgets: true });
-    feedHint.textContent = "From the Calendar app: calendar name → Share Calendar → Public Calendar, then copy the link.";
+    feedHint.textContent = "Calendar added. Check its sync status above.";
   });
 
   async function triggerCalendarSync() {
@@ -804,12 +843,12 @@
     const hintEl = document.getElementById("dataSourceHint");
     if (!hintEl) return;
     const copy = {
-      connected: "Getting live weather, calendar, and settings from Supabase.",
-      partial: "Some info updated from Supabase — the rest is showing saved data.",
-      unavailable: "Showing saved info — couldn't reach Supabase just now.",
+      connected: "Weather and calendar synced.",
+      partial: "Some updates are unavailable.",
+      unavailable: "Offline. Check your connection.",
       unknown: "Checking for live updates…",
     };
-    hintEl.textContent = copy[supabaseStatus] || copy.unavailable;
+    hintEl.textContent = localSettingsPending ? "Using local settings. Tap Save to retry sync." : copy[supabaseStatus] || copy.unavailable;
   }
 
   // ---------- clock / date / greeting ----------
@@ -820,6 +859,15 @@
     return "Good evening";
   }
 
+  function resetRoutineIfNeeded() {
+    if (routineState.date === todayKey()) return;
+    routineState.date = todayKey();
+    routineState.items.forEach(item => { item.done = false; });
+    saveRoutineState(routineState);
+    renderRoutineList();
+  }
+
+  let lastMinute;
   function renderClock() {
     const now = new Date();
     let hours = now.getHours();
@@ -837,27 +885,24 @@
     });
 
     greetingEl.textContent = `${dayPeriodGreeting(now.getHours())}, ${settings.name}.`;
-    updateLeaveByUrgency(now);
+    const minute = Math.floor(now.getTime() / 60000);
+    if (minute !== lastMinute) {
+      lastMinute = minute;
+      resetRoutineIfNeeded();
+      renderSchedule();
+    }
+    updateLeaveByUrgency();
     return now;
   }
 
-  // Parses a "8:25 AM" style time string onto today's date (from `now`).
-  function parseTimeToday(timeStr, now) {
-    const match = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec((timeStr || "").trim());
-    if (!match) return null;
-    let hours = parseInt(match[1], 10) % 12;
-    if (/pm/i.test(match[3])) hours += 12;
-    const minutes = parseInt(match[2], 10);
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
-  }
-
-  function updateLeaveByUrgency(now) {
+  function updateLeaveByUrgency() {
     if (!leaveByPill || leaveByPill.hidden) return;
     const next = getNextEvent();
-    const leaveAt = next && next.leaveBy ? parseTimeToday(next.leaveBy, now) : null;
+    const leave = parseDisplayTimeMinutes(next?.leaveBy);
     leaveByPill.classList.remove("leave-soon", "leave-urgent");
-    if (!leaveAt) return;
-    const minutesUntil = (leaveAt - now) / 60000;
+    if (leave == null) return;
+    const minutesUntil = leave - nowMinutesPacific();
+    leaveByPillText.textContent = minutesUntil <= 0 ? "Time to leave" : `Leave by ${next.leaveBy}`;
     if (minutesUntil <= 10) {
       leaveByPill.classList.add("leave-urgent");
     } else if (minutesUntil <= 30) {
@@ -894,7 +939,7 @@
     if (/fog|haze|mist|smoke/.test(c)) {
       return wrap('<path d="M4 8h16M3 12h18M5 16h14M7 20h10"/>');
     }
-    if (/cloud|overcast/.test(c)) {
+    if (/cloud|overcast/.test(c) && !/partly|partial/.test(c)) {
       return wrap('<path d="M7 17.5a4.5 4.5 0 0 1-.9-8.9 5.5 5.5 0 0 1 10.6-1.9A4.5 4.5 0 0 1 17.5 15.5H7Z"/>');
     }
     if (/partly|partial/.test(c)) {
@@ -921,13 +966,22 @@
 
     renderSpotifyEmbed();
 
+    renderSchedule();
+    clearDataLoading();
+    renderWeather();
+    if (animateWidgets) pulseWidgets();
+    renderRoutineList();
+  }
+
+  function renderSchedule() {
+    renderHomeAgenda();
     contextLineEl.textContent = getContextualSentence();
     if (quoteLineEl) quoteLineEl.textContent = getQuoteLine();
     if (glanceLineEl) glanceLineEl.textContent = getGlanceLine();
 
     const next = getNextEvent();
     if (leaveByPill && leaveByPillText) {
-      if (next && next.leaveBy) {
+      if (next && parseDisplayTimeMinutes(next.leaveBy) != null) {
         leaveByPillText.textContent = `Leave by ${next.leaveBy}`;
         leaveByPill.hidden = false;
       } else {
@@ -935,24 +989,25 @@
       }
     }
 
-    clearDataLoading();
+    updateLeaveByUrgency();
+  }
 
+  function renderWeather() {
     const weather = getWeatherSummary();
-    statusTempEl.textContent = `${weather.currentTemp}°`;
-    weatherTempPreview.textContent = `${weather.currentTemp}°`;
+    statusTempEl.hidden = !weather.available;
+    statusTempEl.textContent = weather.temperature;
+    weatherTempPreview.textContent = weather.temperature;
     weatherCondPreview.textContent = weather.condition;
-    weatherHighLowPreview.textContent = `High ${weather.high}° · Low ${weather.low}°`;
-    const weatherIcon = weatherIconSvg(weather.condition);
+    weatherHighLowPreview.textContent = weather.highLow;
+    const weatherIcon = weather.available && weather.condition ? weatherIconSvg(weather.condition) : "";
     if (weatherWidgetIcon) weatherWidgetIcon.innerHTML = weatherIcon;
     const panelWeatherIconEl = el("panelWeatherIcon");
     if (panelWeatherIconEl) panelWeatherIconEl.innerHTML = weatherIcon;
 
-    renderHomeAgenda();
-
     // Weather panel
-    el("panelWeatherTemp").textContent = `${weather.currentTemp}°`;
+    el("panelWeatherTemp").textContent = weather.temperature;
     el("panelWeatherCond").textContent = weather.condition;
-    el("panelWeatherRange").textContent = `High ${weather.high}° · Low ${weather.low}° · ${weather.rainChance}% chance of rain`;
+    el("panelWeatherRange").textContent = weather.range;
     el("panelWeatherNote").textContent = weather.spoken;
     const panelLocationEl = el("panelWeatherLocation");
     if (panelLocationEl) panelLocationEl.textContent = weather.locationLabel || "Your day";
@@ -961,7 +1016,7 @@
     const sunsetEl = el("panelSunset");
     if (sunsetEl) sunsetEl.textContent = weather.sunset || "—";
     const aqiEl = el("panelAqi");
-    if (aqiEl) aqiEl.textContent = weather.aqi != null ? `${weather.aqi} · ${weather.aqiCategory}` : "—";
+    if (aqiEl) aqiEl.textContent = weather.aqi != null ? [weather.aqi, weather.aqiCategory].filter(v => v != null).join(" · ") : "—";
 
     const forecastListEl = el("forecastList");
     if (forecastListEl) {
@@ -972,19 +1027,17 @@
         li.textContent = "Forecast not available yet.";
         forecastListEl.appendChild(li);
       } else {
-        weather.forecastPeriods.forEach((p) => {
+        weather.forecastPeriods.filter(Boolean).forEach((p) => {
           const li = document.createElement("li");
           li.innerHTML = `
-            <span class="forecast-period-name">${p.name}</span>
-            <span class="forecast-period-desc">${p.shortForecast}</span>
-            <span class="forecast-period-temp">${p.temperature}°</span>`;
+            <span class="forecast-period-name">${escapeHtml(p.name)}</span>
+            <span class="forecast-period-desc">${escapeHtml(p.shortForecast)}</span>
+            <span class="forecast-period-temp">${escapeHtml(p.temperature)}°</span>`;
           forecastListEl.appendChild(li);
         });
       }
     }
 
-    if (animateWidgets) pulseWidgets();
-    renderRoutineList();
   }
 
   // ---------- calendar: agenda / week / month ----------
@@ -1041,18 +1094,18 @@
   function renderHomeAgenda() {
     if (!homeAgendaList) return;
     homeAgendaList.innerHTML = "";
-    // solaceData.calendar now covers today AND tomorrow (get_upcoming_events,
-    // so "next event" can roll over once today's are done) — the home glance
-    // widget is labeled "Today" and must only ever show today's own
-    // still-upcoming events, not spill into tomorrow or list ones already past.
-    const today = pacificToday();
-    const events = solaceData.calendar
-      .filter((ev) => (!ev.date || ev.date === today) && !isEventPast(ev))
-      .slice(0, 4);
+    const events = remainingToday().slice(0, 4);
+    if (solaceData.calendarReady && solaceData.calendarWarning) {
+      const warning = document.createElement("li");
+      warning.className = "sync-warning";
+      warning.textContent = solaceData.calendarWarning;
+      homeAgendaList.appendChild(warning);
+      if (!events.length) return;
+    }
     if (!events.length) {
       const li = document.createElement("li");
       li.className = "home-agenda-empty";
-      li.textContent = "Nothing scheduled today.";
+      li.textContent = solaceData.calendarReady ? "No more events today" : "Calendar unavailable";
       homeAgendaList.appendChild(li);
       return;
     }
@@ -1064,19 +1117,18 @@
   }
 
   async function fetchEventsInRange(startStr, endStr) {
-    const result = await withTimeout(
+    const result = await readDashboard(
       db
         .from("solace_calendar_events")
         .select("id, event_date, display_time, title, location, leave_by, feed_id, sort_order")
         .gte("event_date", startStr)
         .lte("event_date", endStr)
         .order("event_date", { ascending: true })
-        .order("sort_order", { ascending: true }),
-      8000
+        .order("sort_order", { ascending: true })
     );
     if (!result || result.error) {
       console.warn("Solace: couldn't load calendar events for range.", result && result.error);
-      return [];
+      return null;
     }
     return result.data || [];
   }
@@ -1103,6 +1155,12 @@
   // Shared by the 7-day panel and the Agenda tab of the full calendar page.
   function renderAgendaInto(container, events, { fromDate, toDate, todayStr }) {
     container.innerHTML = "";
+    if (solaceData.calendarWarning) {
+      const warning = document.createElement("div");
+      warning.className = "sync-warning";
+      warning.textContent = solaceData.calendarWarning;
+      container.appendChild(warning);
+    }
     const grouped = groupEventsByDate(events);
     let cursor = new Date(fromDate);
     const end = new Date(toDate);
@@ -1118,7 +1176,7 @@
       if (!dayEvents.length) {
         const empty = document.createElement("div");
         empty.className = "agenda-day-empty";
-        empty.textContent = "Nothing scheduled.";
+        empty.textContent = solaceData.calendarWarning ? "—" : "Nothing scheduled.";
         group.appendChild(empty);
       } else {
         const ul = document.createElement("ul");
@@ -1137,10 +1195,15 @@
 
   async function loadAndRenderAgendaPanel() {
     if (!agendaDays) return;
-    const today = new Date();
+    const today = parseYmd(pacificToday());
     const todayStr = ymd(today);
     const rangeEnd = addDays(today, 6);
+    agendaDays.textContent = "Loading…";
     const events = await fetchEventsInRange(todayStr, ymd(rangeEnd));
+    if (!events) {
+      agendaDays.textContent = "Calendar unavailable. Reopen to retry.";
+      return;
+    }
     renderAgendaInto(agendaDays, events, { fromDate: today, toDate: rangeEnd, todayStr });
   }
 
@@ -1152,11 +1215,12 @@
   const CAL_SYNC_FUTURE_DAYS = 60;
 
   let calendarPageView = "agenda";
-  let calendarPageAnchor = new Date();
-  let calendarWindowEvents = [];
+  let calendarPageAnchor = parseYmd(pacificToday());
+  let calendarWindowEvents;
+  let calendarRequest = 0;
 
   function calendarWindowBounds() {
-    const today = new Date();
+    const today = parseYmd(pacificToday());
     return { min: addDays(today, -CAL_SYNC_PAST_DAYS), max: addDays(today, CAL_SYNC_FUTURE_DAYS) };
   }
 
@@ -1169,7 +1233,10 @@
 
   async function refreshCalendarWindowEvents() {
     const { min, max } = calendarWindowBounds();
-    calendarWindowEvents = await fetchEventsInRange(ymd(min), ymd(max));
+    const request = ++calendarRequest;
+    calendarWindowEvents = undefined;
+    const rows = await fetchEventsInRange(ymd(min), ymd(max));
+    if (request === calendarRequest) calendarWindowEvents = rows;
   }
 
   function updateCalTabsUI() {
@@ -1185,6 +1252,10 @@
     if (calendarPageView === "month") {
       atMin = calendarPageAnchor.getFullYear() === min.getFullYear() && calendarPageAnchor.getMonth() === min.getMonth();
       atMax = calendarPageAnchor.getFullYear() === max.getFullYear() && calendarPageAnchor.getMonth() === max.getMonth();
+    } else if (calendarPageView === "week") {
+      const first = startOfWeek(calendarPageAnchor);
+      atMin = first <= min;
+      atMax = addDays(first, 6) >= max;
     } else {
       atMin = ymd(calendarPageAnchor) <= ymd(min);
       atMax = ymd(addDays(calendarPageAnchor, 6)) >= ymd(max);
@@ -1192,6 +1263,22 @@
     if (calendarPagePrev) calendarPagePrev.disabled = atMin;
     if (calendarPageNext) calendarPageNext.disabled = atMax;
   }
+
+  function dayAttributes(d) {
+    const label = d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    const { min, max } = calendarWindowBounds();
+    return `type="button" data-day="${ymd(d)}" aria-label="${escapeHtml(label)}"${d < min || d > max ? " disabled" : ""}`;
+  }
+
+  calendarPageBody.addEventListener("click", event => {
+    const day = event.target.closest("button[data-day]");
+    if (!day || day.disabled) return;
+    calendarPageAnchor = parseYmd(day.dataset.day);
+    calendarPageView = "agenda";
+    updateCalTabsUI();
+    renderCalendarPage();
+    calendarPageTabs.querySelector(".active").focus({ preventScroll: true });
+  });
 
   function renderWeekView(todayStr) {
     const weekStart = startOfWeek(calendarPageAnchor);
@@ -1203,7 +1290,7 @@
       const d = addDays(weekStart, i);
       const dateStr = ymd(d);
       const dayEvents = grouped[dateStr] || [];
-      html += `<div class="cal-week-day${dateStr === todayStr ? " is-today" : ""}">
+      html += `<button ${dayAttributes(d)} class="cal-week-day${dateStr === todayStr ? " is-today" : ""}">
         <div class="cal-week-day-label">${d.toLocaleDateString(undefined, { weekday: "short" })}</div>
         <div class="cal-week-day-num">${d.getDate()}</div>`;
       if (!dayEvents.length) {
@@ -1214,7 +1301,7 @@
         });
         if (dayEvents.length > 5) html += `<div class="cal-week-event">+${dayEvents.length - 5} more</div>`;
       }
-      html += `</div>`;
+      html += `</button>`;
     }
     html += `</div>`;
     calendarPageBody.innerHTML = html;
@@ -1236,7 +1323,7 @@
       const dayEvents = grouped[dateStr] || [];
       const isToday = dateStr === todayStr;
       const isOutside = d.getMonth() !== month;
-      html += `<div class="cal-month-cell${isToday ? " is-today" : ""}${isOutside ? " is-outside" : ""}">
+      html += `<button ${dayAttributes(d)} class="cal-month-cell${isToday ? " is-today" : ""}${isOutside ? " is-outside" : ""}">
         <div class="cal-month-cell-num">${d.getDate()}</div>`;
       if (dayEvents.length) {
         html += `<div class="cal-month-dots">`;
@@ -1246,16 +1333,23 @@
         html += `</div>`;
         if (dayEvents.length > 4) html += `<div class="cal-month-more">+${dayEvents.length - 4}</div>`;
       }
-      html += `</div>`;
+      html += `</button>`;
     }
     html += `</div>`;
     calendarPageBody.innerHTML = html;
   }
 
   function renderCalendarPage() {
-    const todayStr = ymd(new Date());
+    calendarPageBody.closest(".settings-panel").scrollTop = 0;
+    if (calendarWindowEvents === undefined) return;
+    if (!calendarWindowEvents) {
+      calendarPageRange.textContent = "";
+      calendarPageBody.textContent = "Calendar unavailable. Reopen to retry.";
+      return;
+    }
+    const todayStr = pacificToday();
     if (calendarPageView === "agenda") {
-      const rangeEnd = addDays(calendarPageAnchor, 6);
+      const rangeEnd = clampToWindow(addDays(calendarPageAnchor, 6));
       calendarPageRange.textContent = `${calendarPageAnchor.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${rangeEnd.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
       calendarPageBody.innerHTML = `<div class="agenda-days" id="calendarPageAgendaDays"></div>`;
       renderAgendaInto(el("calendarPageAgendaDays"), calendarWindowEvents, { fromDate: calendarPageAnchor, toDate: rangeEnd, todayStr });
@@ -1271,7 +1365,7 @@
     registerInteraction();
     if (calendarPageView === "month") {
       const d = new Date(calendarPageAnchor);
-      d.setMonth(d.getMonth() + direction);
+      d.setMonth(d.getMonth() + direction, 1);
       calendarPageAnchor = clampToWindow(d);
     } else {
       calendarPageAnchor = clampToWindow(addDays(calendarPageAnchor, direction * 7));
@@ -1283,9 +1377,10 @@
     registerInteraction();
     if (!calendarPageOverlay) return;
     calendarPageView = "agenda";
-    calendarPageAnchor = new Date();
+    calendarPageAnchor = parseYmd(pacificToday());
     updateCalTabsUI();
     calendarPageOverlay.hidden = false;
+    calendarPageRange.textContent = "";
     calendarPageBody.innerHTML = `<div class="agenda-days"><div class="agenda-day-empty">Loading…</div></div>`;
     await refreshCalendarWindowEvents();
     renderCalendarPage();
@@ -1308,7 +1403,7 @@
   if (calendarPageTodayBtn) {
     calendarPageTodayBtn.addEventListener("click", () => {
       registerInteraction();
-      calendarPageAnchor = new Date();
+      calendarPageAnchor = parseYmd(pacificToday());
       renderCalendarPage();
     });
   }
@@ -1325,14 +1420,24 @@
 
   // ---------- view / dock navigation ----------
 
+  for (const [card, view] of [[weatherWidget, "weather"], [calendarWidget, "calendar"]]) {
+    card.addEventListener("click", () => {
+      showView(view);
+      panels[view].querySelector("[data-close-panel]").focus({ preventScroll: true });
+    });
+    card.addEventListener("keydown", activateOnKey);
+  }
+
   function showView(view) {
     Object.entries(panels).forEach(([name, panel]) => {
       panel.hidden = name !== view;
+      if (!panel.hidden) panel.scrollTop = 0;
     });
     document.querySelectorAll(".dock-item").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.view === view);
     });
     if (view === "calendar") loadAndRenderAgendaPanel();
+    if (view === "morning") window.scrollTo(0, 0);
   }
 
   dock.addEventListener("click", (e) => {
@@ -1393,17 +1498,30 @@
     if (!watchGrid) return;
     watchGrid.innerHTML = "";
     watchTiles.forEach((tile) => {
+      if (!/^https?:\/\//i.test(tile.url)) return;
       const btn = document.createElement("button");
       btn.className = `watch-tile ${watchTileClass(tile.label)}`;
       btn.dataset.url = tile.url;
       btn.innerHTML = `
         <span class="watch-tile-icon" aria-hidden="true">${watchTileIconSvg(tile.label)}</span>
-        <span class="watch-tile-name">${tile.label}</span>`;
+        <span class="watch-tile-name">${escapeHtml(tile.label)}</span>`;
       btn.addEventListener("click", () => {
         window.open(tile.url, "_blank", "noopener");
       });
       watchGrid.appendChild(btn);
     });
+    if (!watchGrid.childElementCount) {
+      const add = document.createElement("button");
+      add.className = "ghost-btn";
+      add.textContent = "Add streaming link";
+      add.onclick = () => {
+        showView("morning");
+        openSettings();
+        newWatchLabel.closest("details").open = true;
+        newWatchLabel.focus();
+      };
+      watchGrid.appendChild(add);
+    }
   }
 
   function renderWatchSettingsList() {
@@ -1420,10 +1538,10 @@
       const li = document.createElement("li");
       li.innerHTML = `
         <span class="feed-info">
-          <span class="feed-label">${tile.label}</span>
-          <span class="feed-status">${tile.url}</span>
+          <span class="feed-label">${escapeHtml(tile.label)}</span>
+          <span class="feed-status">${escapeHtml(tile.url)}</span>
         </span>
-        <button class="feed-remove-btn" data-watch-id="${tile.id ?? ""}" aria-label="Remove ${tile.label}">
+        <button class="feed-remove-btn" data-watch-id="${escapeHtml(tile.id ?? "")}" aria-label="Remove ${escapeHtml(tile.label)}">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </button>`;
       watchTileList.appendChild(li);
@@ -1441,7 +1559,7 @@
       renderWatchSettingsList();
       return;
     }
-    if (result.data && result.data.length) {
+    if (Array.isArray(result.data)) {
       watchTiles = result.data.map((row) => ({ id: row.id, label: row.label, url: row.url }));
     }
     renderWatchGrid();
@@ -1526,12 +1644,21 @@
     const url = settings.spotifyUrl && settings.spotifyUrl.trim()
       ? settings.spotifyUrl.trim()
       : "https://open.spotify.com";
-    window.open(url, "_blank", "noopener");
+    const target = /^(https:\/\/open\.spotify\.com\/|spotify:)/i.test(url) ? url : "https://open.spotify.com";
+    window.open(target, "_blank", "noopener");
   }
 
   musicPlayBtn.addEventListener("click", () => {
     registerInteraction();
     openSpotify();
+  });
+
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !alertOverlay.hidden) return;
+    if (!calendarPageOverlay.hidden) closeCalendarPage();
+    else if (!settingsOverlay.hidden) closeSettings();
+    else if (!briefingOverlay.hidden) closeBriefing();
+    else showView("morning");
   });
 
   // ---------- ambient / idle mode ----------
@@ -1548,7 +1675,7 @@
   }
 
   function idleTick() {
-    const overlayOpen = !briefingOverlay.hidden || !settingsOverlay.hidden || !alertOverlay.hidden;
+    const overlayOpen = !briefingOverlay.hidden || !settingsOverlay.hidden || !alertOverlay.hidden || !calendarPageOverlay.hidden;
     const panelOpen = Object.values(panels).some((p) => !p.hidden);
     const idleMs = getIdleMs();
     if (!overlayOpen && !panelOpen && Date.now() - lastInteraction > idleMs) {
@@ -1571,6 +1698,7 @@
   let voices = [];
 
   function loadVoices() {
+    const selected = !settingsOverlay.hidden && settingVoice.selectedIndex >= 0 ? settingVoice.value : settings.voiceURI;
     voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
     settingVoice.innerHTML = "";
     const autoOpt = document.createElement("option");
@@ -1596,7 +1724,7 @@
       opt.textContent = `${v.name} (${v.lang}) · ${v.localService ? "Device" : "Network"}`;
       settingVoice.appendChild(opt);
     });
-    settingVoice.value = settings.voiceURI || "";
+    settingVoice.value = selected || "";
   }
 
   if (window.speechSynthesis) {
@@ -1605,13 +1733,22 @@
   }
 
   function previewVoice() {
-    if (!window.speechSynthesis) return;
+    const hint = el("voiceHint");
+    if (!window.speechSynthesis) {
+      hint.textContent = "Voice unavailable. The briefing still works on screen.";
+      return;
+    }
     window.speechSynthesis.cancel();
     const chosen = voices.find((v) => v.voiceURI === settingVoice.value);
     const utter = new SpeechSynthesisUtterance("Good morning. This is a preview of this voice.");
     if (chosen) utter.voice = chosen;
     utter.rate = 0.98;
-    window.speechSynthesis.speak(utter);
+    hint.textContent = "Starting preview…";
+    utter.onstart = () => { hint.textContent = "Playing preview…"; };
+    utter.onend = () => { hint.textContent = "Preview finished."; };
+    utter.onerror = () => { hint.textContent = "Couldn't play this voice. Try another."; };
+    try { window.speechSynthesis.speak(utter); }
+    catch { utter.onerror(); }
   }
 
   if (voicePreviewBtn) {
@@ -1633,14 +1770,15 @@
       utter.rate = 0.98;
 
       let settled = false;
-      const finish = () => {
+      let timeout;
+      const finish = (played) => {
         if (settled) return;
         settled = true;
-        resolve();
+        clearTimeout(timeout);
+        resolve(played);
       };
-      utter.onend = finish;
-      utter.onerror = finish;
-      window.speechSynthesis.speak(utter);
+      utter.onend = () => finish(true);
+      utter.onerror = () => finish(false);
 
       // Safety net only — real completion should come from onend. Kept
       // generous on purpose: a briefing that runs a bit long is far
@@ -1648,22 +1786,35 @@
       // a tight estimate here caused (the next stage's speak() call
       // cancels whatever is still speaking when it starts).
       const safetyMs = Math.max(4000, text.length * 110) + 4000;
-      setTimeout(finish, safetyMs);
+      timeout = setTimeout(() => finish(false), safetyMs);
+      try { window.speechSynthesis.speak(utter); }
+      catch { finish(false); }
     });
   }
 
   function splitSentences(text) {
-    const parts = text.match(/[^.!?]+[.!?]+(\s+|$)/g);
+    const parts = text.match(/.*?(?:[.!?]+(?:\s+|$)|$)/gs);
     return parts && parts.length ? parts.map((s) => s.trim()).filter(Boolean) : [text];
   }
 
-  async function speakStage(text) {
+  async function speakStage(text, run, signal) {
+    if (!settings.voiceEnabled || !window.speechSynthesis) {
+      await pause(Math.min(16000, Math.max(2000, text.split(/\s+/).length * 320)));
+      return;
+    }
     // Speaking one sentence per utterance (rather than one long utterance
     // per stage) sidesteps a known issue where some speech engines
     // silently stop partway through very long single utterances.
     for (const sentence of splitSentences(text)) {
-      if (!briefingActive) return;
-      await speak(sentence);
+      if (signal.aborted || !briefingActive || briefingRun !== run) return;
+      const played = await speak(sentence);
+      if (signal.aborted || briefingRun !== run) return;
+      if (!played) {
+        // A blocked or unavailable voice should still leave time to read.
+        window.speechSynthesis.cancel();
+        await pause(Math.min(16000, Math.max(2000, text.split(/\s+/).length * 320)));
+        return;
+      }
     }
   }
 
@@ -1683,6 +1834,10 @@
   }
 
   let briefingActive = false;
+  let briefingRun = 0;
+  const briefingNext = el("briefingNext");
+  let skipStage;
+  briefingNext.addEventListener("click", () => skipStage?.());
 
   const BRIEFING_STAGE_LABELS = {
     greeting: "Greeting",
@@ -1702,6 +1857,8 @@
   }
 
   async function runMorningBriefing() {
+    if (briefingActive) return;
+    const run = ++briefingRun;
     briefingActive = true;
     briefingOverlay.hidden = false;
     briefingChoices.hidden = true;
@@ -1718,13 +1875,14 @@
     // already on hand if the fetch takes too long.
     await withTimeout(loadFromSupabase(), 5000);
     updateDataSourceHint();
-    if (!briefingActive) return;
+    if (!briefingActive || briefingRun !== run) return;
 
+    renderStaticContent();
     const stages = getMorningBriefing(settings.name);
 
     for (let i = 0; i < stages.length; i++) {
       const stage = stages[i];
-      if (!briefingActive) return;
+      if (!briefingActive || briefingRun !== run) return;
 
       if (briefingProgressLabel) {
         briefingProgressLabel.textContent = BRIEFING_STAGE_LABELS[stage.stage] || "Morning briefing";
@@ -1734,21 +1892,37 @@
       briefingText.classList.remove("stage-visible");
       briefingText.classList.add("stage-enter");
       await pause(200);
+      if (briefingRun !== run) return;
       briefingText.textContent = stage.text;
       briefingText.classList.remove("stage-enter");
       briefingText.classList.add("stage-visible");
-      await speakStage(stage.text);
-      if (!briefingActive) return;
-      await pause(500);
+      briefingText.scrollTop = 0;
+      const stageController = new AbortController();
+      const skipped = new Promise(resolve => {
+        skipStage = () => {
+          stageController.abort();
+          window.speechSynthesis?.cancel();
+          resolve();
+        };
+      });
+      briefingNext.hidden = false;
+      await Promise.race([speakStage(stage.text, run, stageController.signal).then(() => pause(500)), skipped]);
+      if (!briefingActive || briefingRun !== run) return;
+      briefingNext.hidden = true;
+      skipStage = null;
     }
 
-    if (!briefingActive) return;
+    if (!briefingActive || briefingRun !== run) return;
     setBriefingProgress(stages.length, stages.length);
     if (briefingProgressLabel) briefingProgressLabel.textContent = "All set";
     briefingChoices.hidden = false;
   }
 
   function closeBriefing() {
+    ++briefingRun;
+    skipStage?.();
+    skipStage = null;
+    briefingNext.hidden = true;
     briefingActive = false;
     if (window.speechSynthesis) window.speechSynthesis.cancel();
     briefingOverlay.hidden = true;
@@ -1758,6 +1932,7 @@
   }
 
   async function finishBriefingWithClose(afterClose) {
+    const run = briefingRun;
     if (!settings.morningClose) {
       closeBriefing();
       if (afterClose) await afterClose();
@@ -1769,12 +1944,14 @@
     briefingText.classList.remove("stage-visible");
     briefingText.classList.add("stage-enter");
     await pause(150);
+    if (briefingRun !== run) return;
     briefingText.textContent = closeText;
     briefingText.classList.remove("stage-enter");
     briefingText.classList.add("stage-visible");
     if (briefingProgressLabel) briefingProgressLabel.textContent = "All set";
     await speak(closeText);
     await pause(1200);
+    if (briefingRun !== run) return;
     closeBriefing();
     if (afterClose) await afterClose();
   }
@@ -1796,6 +1973,7 @@
   briefingChoices.addEventListener("click", async (e) => {
     const btn = e.target.closest(".choice-btn");
     if (!btn) return;
+    briefingChoices.hidden = true;
     const action = btn.dataset.action;
 
     const urls = {
@@ -1806,15 +1984,10 @@
 
     if (action === "music") {
       const hasEmbed = !!parseSpotifyEmbedUrl(settings.spotifyUrl);
-      briefingText.textContent = hasEmbed ? "Starting your morning playlist." : "Opening Spotify.";
-      await speak(briefingText.textContent);
-      await finishBriefingWithClose(async () => {
-        if (hasEmbed) {
-          showView("music");
-        } else {
-          await pause(300);
-          openSpotify();
-        }
+      // External opens must occur inside the original user gesture on iOS.
+      if (!hasEmbed) openSpotify();
+      await finishBriefingWithClose(() => {
+        if (hasEmbed) showView("music");
       });
     } else if (urls[action]) {
       window.open(urls[action], "_blank", "noopener");
@@ -1826,14 +1999,15 @@
 
   // ---------- auto-start ----------
 
+  let lastAutoStart;
   function checkAutoStart() {
-    if (!settings.autoStart || briefingActive || !settingsOverlay.hidden) return;
+    if (document.hidden || !settings.autoStart || briefingActive || !settingsOverlay.hidden || !alertOverlay.hidden) return;
     const now = new Date();
     const [h, m] = (settings.startTime || "07:00").split(":").map(Number);
     const target = new Date(now);
     target.setHours(h, m, 0, 0);
     const diffMs = now - target;
-    const todayKey = now.toISOString().slice(0, 10);
+    const todayKey = ymd(now);
 
     if (diffMs >= 0 && diffMs < 60000) {
       let lastRun = null;
@@ -1842,7 +2016,8 @@
       } catch {
         lastRun = null;
       }
-      if (lastRun !== todayKey) {
+      if (lastRun !== todayKey && lastAutoStart !== todayKey) {
+        lastAutoStart = todayKey;
         try {
           localStorage.setItem(AUTOSTART_KEY, todayKey);
         } catch {
@@ -1879,11 +2054,14 @@
     loadCalendarFeeds();
     renderWatchSettingsList();
     settingsOverlay.hidden = false;
+    settingsOverlay.querySelector(".settings-panel").scrollTop = 0;
+    settingsClose.focus({ preventScroll: true });
     registerInteraction();
   }
 
   function closeSettings() {
     settingsOverlay.hidden = true;
+    settingsBtn.focus({ preventScroll: true });
     registerInteraction();
   }
 
@@ -2008,6 +2186,19 @@
   }
 
   settingsSaveBtn.addEventListener("click", async () => {
+    if (!settingWeatherZip.validity.valid) {
+      settingWeatherZip.closest("details").open = true;
+      settingWeatherZip.reportValidity();
+      return;
+    }
+    if (settingSpotifyUrl.value.trim() && !parseSpotifyEmbedUrl(settingSpotifyUrl.value) &&
+        !/^https:\/\/open\.spotify\.com(?:\/|$)/i.test(settingSpotifyUrl.value.trim())) {
+      settingSpotifyUrl.closest("details").open = true;
+      settingSpotifyUrl.setCustomValidity("Use a Spotify share link.");
+      settingSpotifyUrl.reportValidity();
+      settingSpotifyUrl.setCustomValidity("");
+      return;
+    }
     const previousZip = settings.weatherZip;
     const newZip = settingWeatherZip ? settingWeatherZip.value.trim() : previousZip;
 
@@ -2025,13 +2216,30 @@
       idleSlideshow: toggleSlideshow ? toggleSlideshow.getAttribute("aria-checked") === "true" : false,
       morningClose: toggleMorningClose ? toggleMorningClose.getAttribute("aria-checked") === "true" : true,
     };
+    localSettingsPending = true;
+    settings.pendingSync = true;
+    if (settings.weatherZip !== previousZip) settings.pendingWeather = true;
     saveSettings();
     applyDisplayMode();
     renderStaticContent();
     renderClock();
+    settingsSaveBtn.disabled = true;
+    settingsSaveBtn.textContent = "Saving…";
+    const saved = await persistSettingsToSupabase();
+    settingsSaveBtn.disabled = false;
+    settingsSaveBtn.textContent = "Save changes";
+    if (!saved) {
+      el("dataSourceHint").textContent = "Using local settings. Tap Save to retry sync.";
+      return;
+    }
+    ++syncRevision;
+    localSettingsPending = false;
+    const syncWeather = settings.pendingWeather;
+    delete settings.pendingSync;
+    delete settings.pendingWeather;
+    saveSettings();
     closeSettings();
-    await persistSettingsToSupabase();
-    if (settings.weatherZip !== previousZip) {
+    if (syncWeather) {
       await triggerWeatherSync();
       await withTimeout(loadFromSupabase(), 8000);
       renderStaticContent();
@@ -2156,7 +2364,7 @@
   let timerState = loadTimerState(); // null | {endTs, durationMs} running | {pausedRemainingMs, durationMs} paused
 
   function formatMMSS(ms) {
-    const totalSec = Math.max(0, Math.round(ms / 1000));
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
     const m = Math.floor(totalSec / 60);
     const s = totalSec % 60;
     return `${m}:${String(s).padStart(2, "0")}`;
@@ -2229,7 +2437,7 @@
   timerStartBtn.addEventListener("click", () => {
     registerInteraction();
     const minutes = Number(timerCustomMinutes.value);
-    if (!minutes || minutes <= 0) return;
+    if (!timerCustomMinutes.reportValidity() || !Number.isInteger(minutes) || minutes < 1 || minutes > 180) return;
     ensureAudioContext();
     startTimer(minutes);
     timerCustomMinutes.value = "";
@@ -2300,7 +2508,7 @@
         const li = document.createElement("li");
         li.innerHTML = `
           <span class="feed-info">
-            <span class="feed-label">${formatTimeHM(alarm.time)}${alarm.label ? " — " + alarm.label : ""}</span>
+            <span class="feed-label">${formatTimeHM(alarm.time)}${alarm.label ? " — " + escapeHtml(alarm.label) : ""}</span>
           </span>
           <span class="alarm-actions">
             <button class="toggle" data-alarm-toggle="${alarm.id}" role="switch" aria-checked="${alarm.enabled}"><span class="toggle-knob"></span></button>
@@ -2344,16 +2552,19 @@
     }
   });
 
+  const firedAlarms = new Set();
   function checkAlarms() {
     if (!alertOverlay.hidden) return; // don't stack a new alert on top of one already ringing
     const now = new Date();
     const nowStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    const todayKey = now.toISOString().slice(0, 10);
+    const todayKey = ymd(now);
     for (const alarm of alarms) {
       if (!alarm.enabled || alarm.time !== nowStr) continue;
       const firedKey = ALARM_FIRED_PREFIX + alarm.id + "." + todayKey;
-      if (localStorage.getItem(firedKey)) continue;
+      if (firedAlarms.has(firedKey)) continue;
+      firedAlarms.add(firedKey);
       try {
+        if (localStorage.getItem(firedKey)) continue;
         localStorage.setItem(firedKey, "1");
       } catch {
         /* ignore */
@@ -2374,6 +2585,8 @@
     markDataLoading();
     renderClock();
     renderTimerUI();
+    timerTick();
+    checkAlarms();
     renderAlarmList();
     renderRoutineList();
     updateSlideshowHint();
@@ -2381,19 +2594,27 @@
     setInterval(checkAutoStart, 20000);
     showView("morning");
 
-    await withTimeout(loadFromSupabase(), 8000);
-    renderStaticContent({ animateWidgets: true });
-    renderClock();
-    updateDataSourceHint();
-    await withTimeout(loadWatchTiles(), 8000);
-    await withTimeout(loadSlideshowImages(), 8000);
-    await withTimeout(loadCalendarFeeds(), 8000);
-
-    setInterval(async () => {
-      await withTimeout(loadFromSupabase(), 8000);
+    async function refresh() {
+      await loadFromSupabase();
       renderStaticContent({ animateWidgets: true });
+      renderClock();
       updateDataSourceHint();
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      registerInteraction();
+      renderClock();
+      timerTick();
+      checkAlarms();
+      checkAutoStart();
+      if (!briefingActive) refresh();
+    });
+    setInterval(() => {
+      if (!document.hidden && !briefingActive) refresh();
     }, 5 * 60 * 1000);
+    await refresh();
+    checkAutoStart();
+    await Promise.allSettled([loadWatchTiles(), loadSlideshowImages(), loadCalendarFeeds()]);
   }
 
   init();

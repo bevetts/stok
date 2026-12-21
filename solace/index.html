@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Solace</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='none' stroke='%23e8b87a' stroke-width='1.6'/%3E%3Ccircle cx='12' cy='12' r='3' fill='%23e8b87a'/%3E%3C/svg%3E" />
 <link rel="manifest" href="manifest.json" />
@@ -32,7 +32,7 @@
         <span class="wordmark-text">SOLACE <span class="wordmark-thin">OS</span></span>
       </div>
       <div class="status-cluster">
-        <span class="status-pill" id="statusTemp">64°</span>
+        <span class="status-pill" id="statusTemp" hidden>—</span>
         <button class="icon-btn" id="settingsBtn" aria-label="Settings" title="Settings">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
             <circle cx="12" cy="12" r="3.2"/>
@@ -46,13 +46,13 @@
     <main class="stage">
       <section class="hero">
         <div class="clock-block">
-          <div class="clock" id="clock">7:00<span class="ampm" id="clockAmpm">AM</span></div>
-          <div class="date" id="dateLine">Tuesday, May 20</div>
-          <div class="greeting" id="greeting">Good morning, Chayla.</div>
-          <div class="context-line" id="contextLine">It's going to be a beautiful day. Ready when you are.</div>
+          <div class="clock" id="clock">—<span class="ampm" id="clockAmpm"></span></div>
+          <div class="date" id="dateLine"></div>
+          <div class="greeting" id="greeting"></div>
+          <div class="context-line" id="contextLine"></div>
           <div class="leave-by-pill" id="leaveByPill" hidden>
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s7-4.5 7-11a7 7 0 1 0-14 0c0 6.5 7 11 7 11z"/><circle cx="12" cy="11" r="2.5"/></svg>
-            <span id="leaveByPillText">Leave by 8:25 AM</span>
+            <span id="leaveByPillText"></span>
           </div>
           <div class="glance-line" id="glanceLine"></div>
           <button class="vanity-start-btn ghost-btn" id="vanityStartBtn" type="button">Start briefing</button>
@@ -65,43 +65,39 @@
       </section>
 
       <section class="side">
-        <button class="briefing-card" id="startMorningCard">
+        <button class="briefing-card" id="startMorningCard" aria-label="Start briefing">
           <div class="briefing-top">
             <div class="orb" aria-hidden="true"><div class="orb-ring idle-breathe"></div></div>
             <div class="briefing-copy">
-              <div class="briefing-title">Morning Briefing</div>
-              <div class="briefing-sub">Weather, calendar, then music or video.</div>
-              <div class="briefing-duration">
-                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
-                ~45 sec
+              <div class="briefing-title">Daily briefing</div>
+              <div class="briefing-sub">Weather and agenda</div>
               </div>
-            </div>
           </div>
           <div class="start-btn">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-            Start Morning
+            Start
           </div>
         </button>
 
         <div class="routine-card" id="routineCard">
           <div class="routine-header">
-            <h3 class="routine-title">Ready checklist</h3>
+            <h3 class="routine-title">Morning routine</h3>
             <span class="routine-progress" id="routineProgress">0/3</span>
           </div>
           <ul class="routine-list" id="routineList"></ul>
         </div>
 
         <div class="preview-row">
-          <div class="preview-card widget-card" id="weatherWidget">
+          <div class="preview-card widget-card" id="weatherWidget" role="button" tabindex="0" aria-controls="panel-weather">
             <div class="widget-icon weather-icon" id="weatherWidgetIcon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2M12 19.5v2M21.5 12h-2M4.5 12h-2M18.4 5.6l-1.4 1.4M7 17l-1.4 1.4M18.4 18.4 17 17M7 7 5.6 5.6"/></svg>
             </div>
             <div class="preview-label">Weather</div>
-            <div class="preview-main" id="weatherTempPreview">64°</div>
-            <div class="preview-sub" id="weatherCondPreview">Clear</div>
-            <div class="preview-foot" id="weatherHighLowPreview">High 76° · Low 58°</div>
+            <div class="preview-main" id="weatherTempPreview">—</div>
+            <div class="preview-sub" id="weatherCondPreview"></div>
+            <div class="preview-foot" id="weatherHighLowPreview"></div>
           </div>
-          <div class="preview-card widget-card" id="calendarWidget">
+          <div class="preview-card widget-card" id="calendarWidget" role="button" tabindex="0" aria-controls="panel-calendar">
             <div class="widget-icon calendar-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="16" rx="2.5"/><path d="M3.5 9.5h17M8 3v3M16 3v3"/></svg>
             </div>
@@ -122,12 +118,12 @@
         <div class="panel-weather-hero">
           <div class="weather-cond-icon" id="panelWeatherIcon" aria-hidden="true"></div>
           <div>
-            <div class="panel-weather-temp" id="panelWeatherTemp">64°</div>
-            <div class="panel-weather-cond" id="panelWeatherCond">Clear</div>
+            <div class="panel-weather-temp" id="panelWeatherTemp">—</div>
+            <div class="panel-weather-cond" id="panelWeatherCond"></div>
           </div>
         </div>
-        <div class="panel-weather-range" id="panelWeatherRange">High 76° · Low 58° · 30% chance of rain</div>
-        <p class="panel-note" id="panelWeatherNote">Clear this morning with a warm afternoon.</p>
+        <div class="panel-weather-range" id="panelWeatherRange"></div>
+        <p class="panel-note" id="panelWeatherNote"></p>
 
         <div class="weather-detail-row">
           <div class="weather-detail-item">
@@ -215,7 +211,7 @@
             <button class="preset-chip" data-minutes="30">30 min</button>
           </div>
           <div class="timer-custom-row">
-            <input type="number" id="timerCustomMinutes" min="1" max="180" placeholder="Custom minutes" />
+            <input type="number" id="timerCustomMinutes" aria-label="Timer minutes" min="1" max="180" placeholder="Custom minutes" />
             <button class="pill-btn" id="timerStartBtn">Start</button>
           </div>
         </div>
@@ -253,27 +249,27 @@
 
     <!-- Bottom dock -->
     <nav class="dock" id="dock">
-      <button class="dock-item active" data-view="morning">
+      <button class="dock-item active" data-view="morning" aria-label="Morning">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M21.5 12h-2.2M4.7 12H2.5M18.7 5.3l-1.55 1.55M6.85 17.15l-1.55 1.55M18.7 18.7l-1.55-1.55M6.85 6.85 5.3 5.3"/></svg>
         <span>Morning</span>
       </button>
-      <button class="dock-item" data-view="weather">
+      <button class="dock-item" data-view="weather" aria-label="Weather">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 18.5a4 4 0 0 1-.8-7.92 5 5 0 0 1 9.66-2A4.5 4.5 0 0 1 17.5 18.5H7Z"/></svg>
         <span>Weather</span>
       </button>
-      <button class="dock-item" data-view="calendar">
+      <button class="dock-item" data-view="calendar" aria-label="Calendar">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="4.5" width="17" height="16" rx="2.5"/><path d="M3.5 9.5h17M8 3v3M16 3v3"/></svg>
         <span>Calendar</span>
       </button>
-      <button class="dock-item" data-view="music">
+      <button class="dock-item" data-view="music" aria-label="Music">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>
         <span>Music</span>
       </button>
-      <button class="dock-item" data-view="watch">
+      <button class="dock-item" data-view="watch" aria-label="Watch">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="5" width="19" height="13" rx="2.2"/><path d="M8 21.5h8"/></svg>
         <span>Watch</span>
       </button>
-      <button class="dock-item" data-view="timer">
+      <button class="dock-item" data-view="timer" aria-label="Timer">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M12 2v3"/></svg>
         <span>Timer</span>
       </button>
@@ -300,7 +296,8 @@
         <span class="briefing-progress-label" id="briefingProgressLabel">Morning briefing</span>
       </div>
       <div class="briefing-orb" id="briefingOrb"><div class="orb-ring big"></div><div class="orb-ring big delay"></div></div>
-      <div class="briefing-text" id="briefingText">Good morning, Chayla.</div>
+      <div class="briefing-text" id="briefingText" aria-live="polite"></div>
+      <button type="button" class="ghost-btn" id="briefingNext" hidden>Next</button>
       <div class="briefing-media-choices" id="briefingChoices" hidden>
         <button class="choice-btn" data-action="music">Play Music</button>
         <button class="choice-btn" data-action="youtube">YouTube</button>
@@ -368,43 +365,45 @@
       </div>
 
       <div class="settings-body">
-        <section class="settings-section">
-          <h3 class="settings-section-title">Profile</h3>
-          <label class="field">
-            <span class="field-label">Name</span>
-            <input type="text" id="settingName" placeholder="Chayla" />
-          </label>
-
-          <label class="field">
-            <span class="field-label">Device name</span>
-            <input type="text" id="settingDevice" placeholder="Solace" />
-          </label>
-        </section>
-
-        <section class="settings-section">
-          <h3 class="settings-section-title">Media</h3>
-          <label class="field">
-            <span class="field-label">Spotify playlist link</span>
-            <input type="url" id="settingSpotifyUrl" placeholder="https://open.spotify.com/playlist/..." />
-          </label>
-        </section>
-
-        <section class="settings-section">
-          <h3 class="settings-section-title">Watch &amp; streaming</h3>
+        <details class="settings-section">
+          <summary class="settings-section-title">Briefing</summary>
           <div class="field">
-            <span class="field-label">Tiles</span>
-          <ul class="feed-list" id="watchTileList"></ul>
-          <div class="feed-add-row">
-            <input type="text" id="newWatchLabel" placeholder="Label (e.g. Disney+)" class="feed-label-input" />
-            <input type="url" id="newWatchUrl" placeholder="https://..." class="feed-url-input" />
-            <button class="pill-btn" id="addWatchBtn">Add</button>
+            <span class="field-label">Voice</span>
+            <div class="wallpaper-row">
+              <select aria-label="Voice" id="settingVoice"></select>
+              <button class="pill-btn" id="voicePreviewBtn" type="button">Preview</button>
+            </div>
+            <div class="field-hint" role="status" id="voiceHint">Network voices need an internet connection.</div>
           </div>
-          <div class="field-hint" id="watchHint">Add your own streaming links, or remove the ones you don't use.</div>
-          </div>
-        </section>
 
-        <section class="settings-section">
-          <h3 class="settings-section-title">Calendar accounts</h3>
+          <div class="field field-row">
+            <span class="field-label">Speak briefing aloud</span>
+            <button class="toggle" aria-label="Speak briefing aloud" id="toggleVoice" role="switch" aria-checked="true"><span class="toggle-knob"></span></button>
+          </div>
+
+          <div class="field field-row">
+            <span class="field-label">Morning auto-start</span>
+            <button class="toggle" aria-label="Morning auto-start" id="toggleAutoStart" role="switch" aria-checked="false"><span class="toggle-knob"></span></button>
+          </div>
+
+          <label class="field">
+            <span class="field-label">Morning start time</span>
+            <input type="time" id="settingStartTime" value="07:00" />
+          </label>
+        </details>
+
+        <details class="settings-section">
+          <summary class="settings-section-title">Morning routine</summary>
+          <p class="field-hint field-hint-top">Daily checklist on the morning view. Resets each day.</p>
+          <ul class="feed-list" id="routineSettingsList"></ul>
+          <div class="feed-add-row">
+            <input type="text" id="newRoutineItem" placeholder="e.g. Water, vitamins, pack bag" class="feed-url-input" />
+            <button class="pill-btn" id="addRoutineBtn">Add</button>
+          </div>
+        </details>
+
+        <details class="settings-section">
+          <summary class="settings-section-title">Calendars</summary>
           <div class="field">
             <span class="field-label">Connected calendars</span>
           <ul class="feed-list" id="calendarFeedList"></ul>
@@ -413,21 +412,21 @@
             <input type="url" id="newFeedUrl" placeholder="Paste calendar link (webcal:// or https://)" class="feed-url-input" />
             <button class="pill-btn" id="addFeedBtn">Add calendar</button>
           </div>
-          <div class="field-hint" id="feedHint">From the Calendar app: calendar name → Share Calendar → Public Calendar, then copy the link.</div>
+          <div class="field-hint" id="feedHint" role="status">Use a calendar subscription link. Anyone with a public link can read its events.</div>
           </div>
-        </section>
+        </details>
 
-        <section class="settings-section">
-          <h3 class="settings-section-title">Weather</h3>
+        <details class="settings-section">
+          <summary class="settings-section-title">Weather</summary>
           <label class="field">
             <span class="field-label">ZIP code</span>
-            <input type="text" id="settingWeatherZip" placeholder="97062" inputmode="numeric" maxlength="5" />
+            <input type="text" id="settingWeatherZip" pattern="[0-9]{5}" placeholder="97062" inputmode="numeric" maxlength="5" />
           </label>
-          <div class="field-hint" id="weatherLocationHint">Currently: Tualatin, OR</div>
-        </section>
+          <div class="field-hint" id="weatherLocationHint">Enter a US ZIP code.</div>
+        </details>
 
-        <section class="settings-section">
-          <h3 class="settings-section-title">Display</h3>
+        <details class="settings-section">
+          <summary class="settings-section-title">Display and idle mode</summary>
           <label class="field">
             <span class="field-label">Layout preset</span>
             <select id="settingDisplayMode">
@@ -438,26 +437,16 @@
           </label>
           <div class="field field-row">
             <span class="field-label">Idle photo slideshow</span>
-            <button class="toggle" id="toggleSlideshow" role="switch" aria-checked="false"><span class="toggle-knob"></span></button>
+            <button class="toggle" aria-label="Idle photo slideshow" id="toggleSlideshow" role="switch" aria-checked="false"><span class="toggle-knob"></span></button>
           </div>
           <div class="field field-row">
             <span class="field-label">Morning close ritual</span>
-            <button class="toggle" id="toggleMorningClose" role="switch" aria-checked="true"><span class="toggle-knob"></span></button>
+            <button class="toggle" aria-label="Morning close ritual" id="toggleMorningClose" role="switch" aria-checked="true"><span class="toggle-knob"></span></button>
           </div>
-        </section>
+        </details>
 
-        <section class="settings-section">
-          <h3 class="settings-section-title">Morning routine</h3>
-          <p class="field-hint field-hint-top">Daily checklist on the morning view. Resets each day.</p>
-          <ul class="feed-list" id="routineSettingsList"></ul>
-          <div class="feed-add-row">
-            <input type="text" id="newRoutineItem" placeholder="e.g. Water, vitamins, pack bag" class="feed-url-input" />
-            <button class="pill-btn" id="addRoutineBtn">Add</button>
-          </div>
-        </section>
-
-        <section class="settings-section">
-          <h3 class="settings-section-title">Appearance</h3>
+        <details class="settings-section">
+          <summary class="settings-section-title">Wallpaper and photos</summary>
           <div class="field">
             <span class="field-label">Wallpaper</span>
           <div class="wallpaper-row">
@@ -476,38 +465,46 @@
             <input type="file" id="slideshowInput" accept="image/*" multiple hidden />
             <div class="field-hint" id="slideshowHint">Cycle through these when idle (if slideshow is on).</div>
           </div>
-        </section>
+        </details>
 
-        <section class="settings-section">
-          <h3 class="settings-section-title">Briefing</h3>
+        <details class="settings-section">
+          <summary class="settings-section-title">Spotify</summary>
+          <label class="field">
+            <span class="field-label">Spotify playlist link</span>
+            <input type="url" id="settingSpotifyUrl" placeholder="https://open.spotify.com/playlist/..." />
+          </label>
+        </details>
+
+        <details class="settings-section">
+          <summary class="settings-section-title">Streaming links</summary>
           <div class="field">
-            <span class="field-label">Voice</span>
-            <div class="wallpaper-row">
-              <select id="settingVoice"></select>
-              <button class="pill-btn" id="voicePreviewBtn" type="button">Preview</button>
-            </div>
-            <div class="field-hint">Voices marked "Network" are usually far more natural than the "Device" ones — try a few.</div>
+            <span class="field-label">Tiles</span>
+          <ul class="feed-list" id="watchTileList"></ul>
+          <div class="feed-add-row">
+            <input type="text" id="newWatchLabel" placeholder="Label (e.g. Disney+)" class="feed-label-input" />
+            <input type="url" id="newWatchUrl" placeholder="https://..." class="feed-url-input" />
+            <button class="pill-btn" id="addWatchBtn">Add</button>
           </div>
+          <div class="field-hint" id="watchHint">Add your own streaming links, or remove the ones you don't use.</div>
+          </div>
+        </details>
 
-          <div class="field field-row">
-            <span class="field-label">Speak briefing aloud</span>
-            <button class="toggle" id="toggleVoice" role="switch" aria-checked="true"><span class="toggle-knob"></span></button>
-          </div>
-
-          <div class="field field-row">
-            <span class="field-label">Morning auto-start</span>
-            <button class="toggle" id="toggleAutoStart" role="switch" aria-checked="false"><span class="toggle-knob"></span></button>
-          </div>
+        <details class="settings-section">
+          <summary class="settings-section-title">Profile</summary>
+          <label class="field">
+            <span class="field-label">Name</span>
+            <input type="text" autocomplete="given-name" id="settingName" placeholder="Chayla" />
+          </label>
 
           <label class="field">
-            <span class="field-label">Morning start time</span>
-            <input type="time" id="settingStartTime" value="07:00" />
+            <span class="field-label">Device name</span>
+            <input type="text" id="settingDevice" placeholder="Solace" />
           </label>
-        </section>
+        </details>
 
         <div class="settings-footer">
           <button class="pill-btn pill-btn-large" id="settingsSaveBtn">Save changes</button>
-          <div class="field-hint settings-status" id="dataSourceHint">Checking for live updates…</div>
+          <div class="field-hint settings-status" role="status" id="dataSourceHint">Checking for live updates…</div>
         </div>
       </div>
     </div>
