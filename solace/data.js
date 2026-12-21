@@ -1,84 +1,32 @@
-/*
- * Solace OS — data layer
- *
- * Everything the UI shows is derived through the helper functions below.
- * `solaceData` holds whatever was last loaded (from Supabase, or the
- * built-in defaults if that hasn't happened yet) — the UI never touches
- * a data source directly, only these functions.
- */
-
+// Keep missing data distinct from an empty day or a real zero reading.
 const solaceData = {
-  user: {
-    name: "Chayla",
-  },
-  weather: {
-    currentTemp: 64,
-    condition: "Clear",
-    high: 76,
-    low: 58,
-    rainChance: 30,
-    sunrise: null,
-    sunset: null,
-    aqi: null,
-    aqiCategory: null,
-    forecastPeriods: [],
-    locationLabel: "",
-  },
-  calendar: [
-    {
-      time: "9:00 AM",
-      title: "Morning appointment",
-      location: "",
-      leaveBy: "8:25 AM",
-    },
-    {
-      time: "12:30 PM",
-      title: "Lunch with Mom",
-      location: "La Provence",
-    },
-    {
-      time: "5:45 PM",
-      title: "Cheer practice",
-      location: "",
-      leaveBy: "5:15 PM",
-    },
-  ],
+  weather: { locationLabel: "" },
+  calendar: [],
+  calendarReady: false,
+  calendarWarning: "",
 };
 
 function getWeatherSummary() {
-  const {
-    currentTemp, condition, high, low, rainChance,
-    sunrise, sunset, aqi, aqiCategory, forecastPeriods, locationLabel,
-  } = solaceData.weather;
-
-  let rainNote = "";
-  if (rainChance >= 50) {
-    rainNote = ` There's a good chance of rain, so plan for that.`;
-  } else if (rainChance >= 20) {
-    rainNote = ` There's a small chance of rain this afternoon.`;
-  }
-
-  // Only mentioned aloud when it's actually worth knowing — routine
-  // "Good" air quality doesn't need a place in a 45-second briefing.
-  let airNote = "";
-  if (aqi != null && aqi > 100) {
-    airNote = ` Air quality is ${aqiCategory.toLowerCase()} today.`;
-  }
-
+  const w = solaceData.weather;
+  const available = Number.isFinite(w.currentTemp);
+  const condition = available ? (w.condition || "") : "Weather unavailable";
+  const highLow = [
+    Number.isFinite(w.high) && `High ${w.high}°`,
+    Number.isFinite(w.low) && `Low ${w.low}°`,
+  ].filter(Boolean).join(" · ");
+  const details = [
+    `It's ${w.currentTemp} degrees${condition ? " and " + condition.toLowerCase() : ""}.`,
+    Number.isFinite(w.high) && `The high is ${w.high} degrees.`,
+    w.rainChance >= 20 && `There's a ${w.rainChance} percent chance of rain.`,
+    w.aqi > 100 && `The air quality index is ${w.aqi}.`,
+  ];
   return {
-    currentTemp,
-    condition,
-    high,
-    low,
-    rainChance,
-    sunrise,
-    sunset,
-    aqi,
-    aqiCategory,
-    forecastPeriods: forecastPeriods || [],
-    locationLabel,
-    spoken: `It is currently ${currentTemp} degrees and ${condition.toLowerCase()}. Today's high is ${high}, with a low of ${low}.${rainNote}${airNote}`,
-    short: `${condition} · High ${high}° · Low ${low}°`,
+    ...w, available, condition,
+    temperature: available ? `${w.currentTemp}°` : "—",
+    highLow: available ? highLow : "",
+    range: available ? [highLow, Number.isFinite(w.rainChance) && `${w.rainChance}% chance of rain`].filter(Boolean).join(" · ") : "",
+    forecastPeriods: Array.isArray(w.forecastPeriods) ? w.forecastPeriods : [],
+    spoken: available ? details.filter(Boolean).join(" ") : "I couldn't get the weather right now.",
   };
 }
 
@@ -87,18 +35,16 @@ function getWeatherSummary() {
 // against "now" is done in those same terms rather than storing a real
 // timestamp, since that's all the sync currently gives us to work with.
 function pacificToday() {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Los_Angeles",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date());
+  return ["year", "month", "day"].map(type => parts.find(p => p.type === type).value).join("-");
 }
 
 function parseDisplayTimeMinutes(timeStr) {
   if (!timeStr) return null;
-  const m = timeStr.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!m) return null; // "All day" and anything unrecognized never counts as past
+  const m = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m || +m[1] < 1 || +m[1] > 12 || +m[2] > 59) return null; // "All day" and anything unrecognized never counts as past
   let hour = parseInt(m[1], 10) % 12;
   if (/pm/i.test(m[3])) hour += 12;
   return hour * 60 + parseInt(m[2], 10);
@@ -117,46 +63,45 @@ function nowMinutesPacific() {
 }
 
 function isEventPast(ev) {
-  if (!ev.date || ev.date !== pacificToday()) return false; // only today's own events can be "past"
+  const today = pacificToday();
+  if (ev.date && ev.date !== today) return ev.date < today;
   const mins = parseDisplayTimeMinutes(ev.time);
-  if (mins == null) return false; // all-day events are never struck through
-  return mins < nowMinutesPacific();
+  return mins != null && mins < nowMinutesPacific();
+}
+
+function remainingToday() {
+  if (!solaceData.calendarReady) return [];
+  const today = pacificToday();
+  return solaceData.calendar.filter(ev => ev.date === today && !isEventPast(ev))
+    .sort((a, b) => (parseDisplayTimeMinutes(a.time) ?? 1440) - (parseDisplayTimeMinutes(b.time) ?? 1440));
 }
 
 function getNextEvent() {
-  // All-day items have no specific time to leave for or count down to, so
-  // they'd be misleading as "next event" — an appointment 20 minutes away
-  // is what that card and the leave-by pill are for. They still show up
-  // normally in the full calendar list.
-  return solaceData.calendar.find((ev) => !isEventPast(ev) && ev.time !== "All day") || null;
+  return remainingToday().find(ev => parseDisplayTimeMinutes(ev.time) != null) || null;
+}
+
+function calendarWarning(feeds, error) {
+  if (error || !Array.isArray(feeds)) return "Calendar sync unverified.";
+  if (!feeds.length) return "No calendars enabled.";
+  if (feeds.some(feed => feed.last_sync_error)) return "Some calendars failed to sync.";
+  if (feeds.some(feed => !feed.last_synced_at)) return "Calendar sync pending.";
+  return "";
 }
 
 function getCalendarSummary() {
-  const today = pacificToday();
-  const events = solaceData.calendar.filter((ev) => (!ev.date || ev.date === today) && !isEventPast(ev));
-  if (!events.length) {
-    return { events, spoken: "You have a light day — nothing left on the calendar today." };
-  }
-
-  const [first, ...rest] = events;
-  let spoken = "";
-
-  if (first.leaveBy) {
-    spoken += `Your first appointment is ${first.title.toLowerCase()} at ${first.time}. You should leave around ${first.leaveBy}. `;
-  } else {
-    spoken += `First up, ${first.title.toLowerCase()} at ${first.time}. `;
-  }
-
-  if (rest.length === 1) {
-    const e = rest[0];
-    spoken += `You also have ${e.title.toLowerCase()} at ${e.time}${e.leaveBy ? `, leave by ${e.leaveBy}` : ""}.`;
-  } else if (rest.length > 1) {
-    const parts = rest.map((e) => `${e.title.toLowerCase()} at ${e.time}${e.leaveBy ? " — leave by " + e.leaveBy : ""}`);
-    const last = parts.pop();
-    spoken += `You also have ${parts.join(", ")}, and ${last}.`;
-  }
-
-  return { events, spoken: spoken.trim() };
+  const events = remainingToday();
+  if (!solaceData.calendarReady) return { events, spoken: "I couldn't check your calendar." };
+  if (!events.length) return { events, spoken: solaceData.calendarWarning || "Nothing else is scheduled today." };
+  const lines = events.slice(0, 3).map(ev => {
+    const timed = parseDisplayTimeMinutes(ev.time) != null;
+    const leave = parseDisplayTimeMinutes(ev.leaveBy);
+    const reminder = timed && leave != null && leave >= nowMinutesPacific() ? ` Leave by ${ev.leaveBy}.` : "";
+    if (timed) return `${ev.title} at ${ev.time}.${reminder}`;
+    return /^all day$/i.test(ev.time) ? `All day, ${ev.title}.` : `${ev.title}.`;
+  });
+  if (solaceData.calendarWarning) lines.unshift(solaceData.calendarWarning);
+  if (events.length > 3) lines.push(`Plus ${events.length - 3} more today.`);
+  return { events, spoken: lines.join(" ") };
 }
 
 function getMorningBriefing(name) {
@@ -164,7 +109,7 @@ function getMorningBriefing(name) {
   const calendar = getCalendarSummary();
 
   return [
-    { stage: "greeting", text: `Good morning, ${name}.` },
+    { stage: "greeting", text: `Good ${getDayPeriod(new Date().getHours())}, ${name}.` },
     { stage: "weather", text: weather.spoken },
     { stage: "calendar", text: calendar.spoken },
     { stage: "media", text: "Would you like some music or something to watch while you get ready?" },
@@ -178,39 +123,12 @@ function getDayPeriod(hour) {
 }
 
 function getContextualSentence() {
-  const hour = new Date().getHours();
-  const period = getDayPeriod(hour);
-  const weather = getWeatherSummary();
   const next = getNextEvent();
-
-  if (period === "morning") {
-    if (next && next.leaveBy) {
-      return `It's going to be a beautiful day. Leave by ${next.leaveBy} for your ${next.time} appointment.`;
-    }
-    if (weather.rainChance >= 50) {
-      return "Bring an umbrella — rain is likely later today.";
-    }
-    return "It's going to be a beautiful day. Ready when you are.";
-  }
-
-  if (period === "afternoon") {
-    if (next && next.leaveBy) {
-      return `Leave by ${next.leaveBy} for ${next.title} at ${next.time}.`;
-    }
-    if (next) {
-      return `Coming up: ${next.title} at ${next.time}.`;
-    }
-    if (weather.rainChance >= 50) {
-      return "Rain is likely later — plan ahead if you're heading out.";
-    }
-    return "Afternoon's here. One thing at a time.";
-  }
-
-  // Evening — wind-down copy; skip leave-by (today's rush is over)
-  if (weather.rainChance >= 50) {
-    return "Rain may linger tonight — stay cozy.";
-  }
-  return "The day did its part. Rest easy tonight.";
+  if (next) return `${next.time} · ${next.title}`;
+  if (!solaceData.calendarReady) return "";
+  const allDay = remainingToday();
+  if (allDay.length) return [allDay[0].time, allDay[0].title].filter(Boolean).join(" · ");
+  return solaceData.calendarWarning ? "" : "Nothing else scheduled today.";
 }
 
 const QUOTES = {
@@ -243,15 +161,8 @@ function getQuoteLine() {
 }
 
 function getGlanceLine() {
-  const next = getNextEvent();
-  if (next && next.leaveBy) {
-    return `Leave by ${next.leaveBy} · ${next.title} at ${next.time}`;
-  }
-  if (next) {
-    return `${next.title} at ${next.time}`;
-  }
   const weather = getWeatherSummary();
-  return `${weather.currentTemp}° and ${weather.condition.toLowerCase()} — a light morning ahead.`;
+  return getContextualSentence() || (weather.available ? [weather.temperature, weather.condition].filter(Boolean).join(" · ") : "");
 }
 
 function getMorningCloseText(name) {
